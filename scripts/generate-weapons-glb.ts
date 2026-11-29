@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { WEAPON_LIST } from '../src/weapons/WeaponData';
+import { EXISTING_WEAPON_GLB_IDS, WEAPON_LIST } from '../src/weapons/WeaponData';
 import { exportWeaponGlbBuffer } from '../src/weapons/WeaponModelBuilder';
 
 // Pure-Node CRC32 + PNG encoder for DataTexture -> GLTF embedded PNG images
@@ -196,8 +196,13 @@ async function main(): Promise<void> {
   const outDir = path.resolve(process.cwd(), 'public/models/weapons');
   fs.mkdirSync(outDir, { recursive: true });
 
-  console.log(`Generating ${WEAPON_LIST.length} realistic 3D weapon GLB models...`);
-  for (const weaponDef of WEAPON_LIST) {
+  const onlyExisting = process.argv.includes('--only-existing');
+  const targets = onlyExisting
+    ? WEAPON_LIST.filter((w) => EXISTING_WEAPON_GLB_IDS.has(w.id))
+    : WEAPON_LIST;
+
+  console.log(`Generating ${targets.length} realistic 3D weapon GLB models...`);
+  for (const weaponDef of targets) {
     const glbBuffer = await exportWeaponGlbBuffer(weaponDef);
     const outPath = path.join(outDir, `${weaponDef.id}.glb`);
     const bytes = new Uint8Array(glbBuffer);

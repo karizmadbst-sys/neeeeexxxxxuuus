@@ -1,6 +1,6 @@
 import type { AudioSettings, Subsystem } from '../core/Types';
 import type { EmoteStyle } from '../emotes/EmoteCatalog';
-import type { WeaponSoundSpec } from '../weapons/IWeaponSystem';
+import type { ImpactSurfaceType, WeaponSoundSpec } from '../weapons/IWeaponSystem';
 import { DanceMusicSynth } from './DanceMusicSynth';
 
 export class AudioManager implements Subsystem {
@@ -677,6 +677,66 @@ export class AudioManager implements Subsystem {
       gain.connect(this.masterGain);
       noise.start(now);
       noise.stop(now + 0.2);
+    }
+  }
+
+  playSurfaceImpact(
+    surface: ImpactSurfaceType,
+    distanceMeters = 0,
+    isHeadshot = false,
+  ): void {
+    if (this.settings.muted || this.settings.masterVolume <= 0.001) return;
+    if (surface === 'gloo') {
+      this.playGlooHit(distanceMeters);
+      return;
+    }
+    const atten = this.computeSpatialGain(distanceMeters, 48);
+    if (atten <= 0.02) return;
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+
+    switch (surface) {
+      case 'glass': {
+        this.playTone(2350, 1280, 0.07, 'triangle', 0.08 * atten, 0);
+        this.playTone(3050, 1620, 0.065, 'sine', 0.07 * atten, 0.025);
+        this.playFilteredNoiseBurst(0, 0.14, 'highpass', 2000, 4800, 1.4, 0.14 * atten);
+        break;
+      }
+      case 'metal': {
+        this.playTone(1920, 1080, 0.085, 'triangle', 0.095 * atten, 0);
+        this.playTone(3180, 2240, 0.055, 'sine', 0.065 * atten, 0.01);
+        this.playFilteredNoiseBurst(0, 0.05, 'bandpass', 3800, 1900, 3.2, 0.15 * atten);
+        break;
+      }
+      case 'wood': {
+        this.playTone(340, 135, 0.065, 'triangle', 0.11 * atten, 0);
+        this.playFilteredNoiseBurst(0, 0.055, 'bandpass', 1100, 480, 1.8, 0.14 * atten);
+        break;
+      }
+      case 'dirt': {
+        this.playTone(145, 58, 0.075, 'sine', 0.11 * atten, 0);
+        this.playFilteredNoiseBurst(0, 0.08, 'lowpass', 680, 240, 0.9, 0.12 * atten);
+        break;
+      }
+      case 'player': {
+        this.playTone(isHeadshot ? 420 : 185, isHeadshot ? 165 : 72, 0.07, 'triangle', 0.13 * atten, 0);
+        this.playFilteredNoiseBurst(
+          0,
+          0.05,
+          'bandpass',
+          isHeadshot ? 2400 : 950,
+          isHeadshot ? 1100 : 380,
+          1.4,
+          0.14 * atten,
+        );
+        break;
+      }
+      case 'concrete':
+      default: {
+        this.playTone(280, 105, 0.055, 'triangle', 0.095 * atten, 0);
+        this.playFilteredNoiseBurst(0, 0.06, 'bandpass', 2200, 900, 1.6, 0.14 * atten);
+        break;
+      }
     }
   }
 

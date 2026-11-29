@@ -1,17 +1,31 @@
 import type { MapId } from '../maps/IMapSystem';
 import type {
   AppLanguage,
+  CameraPerspective,
   DeviceProfile,
   FpsLimit,
   GameSettings,
   GlooWallPlacementMode,
   QualityPreset,
   Subsystem,
+  TpsShoulderSide,
 } from './Types';
 
 const STORAGE_KEY = 'nexus_royale_settings_v1';
 const VALID_MAP_IDS: readonly MapId[] = ['desert', 'forest', 'snow'];
 const VALID_LANGUAGES: readonly AppLanguage[] = ['en', 'ar', 'es'];
+
+export const DEFAULT_CAMERA_CONTROLS: Readonly<{
+  cameraPerspective: CameraPerspective;
+  tpsDistance: number;
+  tpsHeightOffset: number;
+  tpsShoulderSide: TpsShoulderSide;
+}> = {
+  cameraPerspective: 'tps',
+  tpsDistance: 3.65,
+  tpsHeightOffset: 0.0,
+  tpsShoulderSide: 'right',
+};
 
 function isValidMapId(value: unknown): value is MapId {
   return typeof value === 'string' && (VALID_MAP_IDS as readonly string[]).includes(value);
@@ -297,6 +311,7 @@ export class SettingsManager implements Subsystem {
         touchControlsEnabled: 'auto',
         aimAssistStrength: this.deviceProfile.isMobile || this.deviceProfile.isTablet ? 0.65 : 0.45,
         glooPlacementMode: 'auto',
+        ...DEFAULT_CAMERA_CONTROLS,
       },
       selectedMapId: 'desert',
       language: 'en',
@@ -335,6 +350,23 @@ export class SettingsManager implements Subsystem {
         ? raw.glooPlacementMode
         : defaults.glooPlacementMode;
 
+    const cameraPerspective: CameraPerspective =
+      raw.cameraPerspective === 'fps' || raw.cameraPerspective === 'tps'
+        ? raw.cameraPerspective
+        : defaults.cameraPerspective;
+    const tpsDistance =
+      typeof raw.tpsDistance === 'number' && Number.isFinite(raw.tpsDistance)
+        ? Math.max(2.4, Math.min(6.0, raw.tpsDistance))
+        : defaults.tpsDistance;
+    const tpsHeightOffset =
+      typeof raw.tpsHeightOffset === 'number' && Number.isFinite(raw.tpsHeightOffset)
+        ? Math.max(-0.25, Math.min(0.45, raw.tpsHeightOffset))
+        : defaults.tpsHeightOffset;
+    const tpsShoulderSide: TpsShoulderSide =
+      raw.tpsShoulderSide === 'left' || raw.tpsShoulderSide === 'right'
+        ? raw.tpsShoulderSide
+        : defaults.tpsShoulderSide;
+
     return {
       lookSensitivity,
       adsSensitivity,
@@ -343,6 +375,10 @@ export class SettingsManager implements Subsystem {
       touchControlsEnabled,
       aimAssistStrength,
       glooPlacementMode,
+      cameraPerspective,
+      tpsDistance,
+      tpsHeightOffset,
+      tpsShoulderSide,
     };
   }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AssetManager } from '../core/AssetManager';
+import type { ImpactSurfaceType } from '../weapons/IWeaponSystem';
 import type { BiomeType, LootPoint, LootTier } from './IMapSystem';
 import type { BuildingSpec } from './MapData';
 
@@ -12,6 +13,13 @@ export type BuildingMaterialBucket =
   | 'glowAmber'
   | 'glass';
 
+function bucketToImpactSurface(bucket: BuildingMaterialBucket): ImpactSurfaceType {
+  if (bucket === 'metal') return 'metal';
+  if (bucket === 'wood' || bucket === 'fabric') return 'wood';
+  if (bucket === 'glass') return 'glass';
+  return 'concrete';
+}
+
 export interface OrientedVolumeCollider {
   cx: number;
   cz: number;
@@ -22,6 +30,7 @@ export interface OrientedVolumeCollider {
   minY: number;
   maxY: number;
   steppable: boolean;
+  surface?: ImpactSurfaceType;
 }
 
 export interface WalkableSurface {
@@ -40,6 +49,7 @@ export interface WalkableSurface {
   undersideY: number;
   /** Optional discrete step count for staircases so physics matches exact step tread tops. */
   stairSteps?: number;
+  surface?: ImpactSurfaceType;
 }
 
 export function evaluateWalkableSurfaceY(s: WalkableSurface, localZ: number): number {
@@ -70,6 +80,7 @@ export interface InteractiveDoor {
   swingSign: number;
   isOpen: boolean;
   currentAngle: number;
+  surface?: ImpactSurfaceType;
 }
 
 export interface BuildingSectorEntry {
@@ -648,6 +659,7 @@ export class BuildingSystem {
             minY: baseY + ly - h * 0.5,
             maxY: baseY + ly + h * 0.5,
             steppable: opts.steppable ?? false,
+            surface: bucketToImpactSurface(bucket),
           });
         }
       };
@@ -682,6 +694,7 @@ export class BuildingSystem {
           startY: baseY + topLocalY,
           endY: baseY + topLocalY,
           undersideY: baseY + topLocalY - thick,
+          surface: bucketToImpactSurface(bucket),
         });
       };
 
@@ -821,6 +834,7 @@ export class BuildingSystem {
                   minY: baseY + startLocalY,
                   maxY: baseY + colTop,
                   steppable: false,
+                  surface: bucketToImpactSurface(bucket),
                 });
               }
             }
@@ -866,6 +880,7 @@ export class BuildingSystem {
           endY: baseY + endLocalY,
           undersideY: baseY + startLocalY - 0.35,
           stairSteps: steps,
+          surface: bucketToImpactSurface(bucket),
         });
       };
 
@@ -926,6 +941,7 @@ export class BuildingSystem {
           swingSign,
           isOpen: initialOpen,
           currentAngle: openAngle,
+          surface: isMetalDoor ? 'metal' : 'wood',
         });
       };
 

@@ -2,10 +2,16 @@ import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import type { WeaponDefinition } from './WeaponData';
 
+export type WeaponSightStyle = 'iron' | 'reflex' | 'tactical' | 'marksman' | 'sniper' | 'melee';
+
 export interface WeaponRigNodes {
   root: THREE.Group;
   muzzleAnchor: THREE.Object3D;
   ejectionAnchor: THREE.Object3D;
+  sightAnchor: THREE.Object3D;
+  sightRestPos: THREE.Vector3;
+  sightStyle: WeaponSightStyle;
+  adsEyeRelief: number;
   magazineNode: THREE.Object3D | null;
   magazineRestPos: THREE.Vector3;
   magazineRestRot: THREE.Euler;
@@ -206,11 +212,14 @@ function getWeaponPbrLibrary(): WeaponPbrLibrary {
       metalness: 0.12,
     }),
     opticGlass: new THREE.MeshStandardMaterial({
-      color: '#0284c7',
-      emissive: '#0ea5e9',
-      emissiveIntensity: 0.55,
-      roughness: 0.08,
-      metalness: 0.25,
+      color: '#38bdf8',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.16,
+      roughness: 0.06,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.11,
+      depthWrite: false,
     }),
     sightDot: new THREE.MeshStandardMaterial({
       color: '#4ade80',
@@ -344,12 +353,45 @@ function addPicatinnyRail(
   }
 }
 
+function scopeTubeLatheGeo(style: 'tactical' | 'marksman' | 'sniper'): THREE.LatheGeometry {
+  return cachedGeo(`scope-tube:${style}`, () => {
+    const zRear = style === 'sniper' ? -0.135 : style === 'marksman' ? -0.115 : -0.095;
+    const zMid1 = style === 'sniper' ? -0.075 : style === 'marksman' ? -0.065 : -0.055;
+    const zMid2 = style === 'sniper' ? 0.05 : style === 'marksman' ? 0.042 : 0.035;
+    const zFront = style === 'sniper' ? 0.135 : style === 'marksman' ? 0.115 : 0.095;
+
+    const rearInner = style === 'sniper' ? 0.022 : style === 'marksman' ? 0.021 : 0.02;
+    const rearOuter = style === 'sniper' ? 0.028 : style === 'marksman' ? 0.026 : 0.025;
+    const bodyOuter = style === 'sniper' ? 0.0235 : style === 'marksman' ? 0.022 : 0.021;
+    const frontInner = style === 'sniper' ? 0.034 : style === 'marksman' ? 0.032 : 0.03;
+    const frontOuter = style === 'sniper' ? 0.039 : style === 'marksman' ? 0.036 : 0.034;
+
+    const pts = [
+      new THREE.Vector2(rearInner, zRear),
+      new THREE.Vector2(rearOuter, zRear),
+      new THREE.Vector2(rearOuter, zMid1),
+      new THREE.Vector2(bodyOuter, zMid1 + 0.014),
+      new THREE.Vector2(bodyOuter, zMid2),
+      new THREE.Vector2(frontOuter, zFront - 0.018),
+      new THREE.Vector2(frontOuter, zFront),
+      new THREE.Vector2(frontInner, zFront),
+      new THREE.Vector2(frontInner, zFront - 0.018),
+      new THREE.Vector2(rearInner, zMid2),
+      new THREE.Vector2(rearInner, zRear),
+    ];
+    const g = new THREE.LatheGeometry(pts, 24);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+}
+
 function addOpticalScope(
   parent: THREE.Object3D,
   pbr: WeaponPbrLibrary,
   style: 'tactical' | 'reflex' | 'marksman' | 'sniper',
   y: number,
   z: number,
+  sightAnchor?: THREE.Object3D,
 ): void {
   const scopeGroup = new THREE.Group();
   scopeGroup.position.set(0, y, z);
@@ -359,29 +401,53 @@ function addOpticalScope(
   addBox(scopeGroup, 0.028, 0.026, 0.022, pbr.bluedSteel, 0, -0.02, 0.045);
 
   if (style === 'reflex') {
-    addBox(scopeGroup, 0.036, 0.014, 0.075, pbr.bluedSteel, 0, -0.012, 0);
-    addBox(scopeGroup, 0.038, 0.034, 0.048, pbr.gunmetal, 0, 0.012, 0.008);
-    addBox(scopeGroup, 0.026, 0.024, 0.006, pbr.opticGlass, 0, 0.012, 0.032);
-    addBox(scopeGroup, 0.005, 0.005, 0.005, pbr.sightDot, 0, 0.012, 0.014);
+    // Open tactical holographic reflex window so player looks cleanly through the optic glass
+    addBox(scopeGroup, 0.036, 0.01, 0.072, pbr.bluedSteel, 0, -0.01, 0);
+    addBox(scopeGroup, 0.038, 0.006, 0.052, pbr.gunmetal, 0, -0.002, 0.006);
+    addBox(scopeGroup, 0.0045, 0.03, 0.044, pbr.gunmetal, -0.0185, 0.014, 0.006);
+    addBox(scopeGroup, 0.0045, 0.03, 0.044, pbr.gunmetal, 0.0185, 0.014, 0.006);
+    addBox(scopeGroup, 0.0415, 0.0045, 0.044, pbr.gunmetal, 0, 0.0295, 0.006);
+
+    const lens = new THREE.Mesh(boxGeo(0.031, 0.025, 0.0025), pbr.opticGlass);
+    lens.name = 'OpticLens';
+    lens.position.set(0, 0.014, 0.022);
+    lens.renderOrder = 2;
+    scopeGroup.add(lens);
     parent.add(scopeGroup);
+
+    if (sightAnchor) {
+      sightAnchor.position.set(0, y + 0.014, z - 0.016);
+    }
     return;
   }
 
-  const len = style === 'sniper' ? 0.27 : style === 'marksman' ? 0.21 : 0.165;
-  const frontR = style === 'sniper' ? 0.031 : 0.025;
-  const bodyR = style === 'sniper' ? 0.019 : 0.017;
+  const zRear = style === 'sniper' ? -0.135 : style === 'marksman' ? -0.115 : -0.095;
+  const zFront = style === 'sniper' ? 0.135 : style === 'marksman' ? 0.115 : 0.095;
+  const bodyOuter = style === 'sniper' ? 0.0235 : style === 'marksman' ? 0.022 : 0.021;
+  const frontInner = style === 'sniper' ? 0.034 : style === 'marksman' ? 0.032 : 0.03;
 
-  addCylZ(scopeGroup, bodyR, bodyR, len, pbr.bluedSteel, 0, 0.005, 0, 12);
-  addCylZ(scopeGroup, frontR, bodyR, 0.068, pbr.bluedSteel, 0, 0.005, len * 0.5 + 0.024, 12);
-  addCylZ(scopeGroup, bodyR * 1.15, bodyR * 1.28, 0.052, pbr.bluedSteel, 0, 0.005, -len * 0.5 - 0.018, 12);
-  // Adjustment turrets
-  addCylY(scopeGroup, 0.011, 0.011, 0.022, pbr.gunmetal, 0, 0.027, 0.004, 8);
-  addBox(scopeGroup, 0.02, 0.016, 0.016, pbr.gunmetal, 0.022, 0.005, 0.004);
-  // Lenses
-  addCylZ(scopeGroup, frontR * 0.82, frontR * 0.82, 0.008, pbr.opticGlass, 0, 0.005, len * 0.5 + 0.056, 12);
-  addCylZ(scopeGroup, bodyR * 0.95, bodyR * 0.95, 0.008, pbr.opticGlass, 0, 0.005, -len * 0.5 - 0.044, 12);
+  // Hollow watertight optical tube so camera looks unobstructed straight down the scope bore
+  const tube = new THREE.Mesh(scopeTubeLatheGeo(style), pbr.bluedSteel);
+  tube.position.set(0, 0.005, 0);
+  tube.castShadow = true;
+  scopeGroup.add(tube);
+
+  // Adjustment turrets seated cleanly outside the optical bore
+  addCylY(scopeGroup, 0.0105, 0.0105, 0.018, pbr.gunmetal, 0, 0.005 + bodyOuter + 0.008, 0.004, 10);
+  addBox(scopeGroup, 0.016, 0.015, 0.015, pbr.gunmetal, bodyOuter + 0.008, 0.005, 0.004);
+
+  // Faint anti-reflective front objective lens (translucent, never blocks sight)
+  const frontLens = new THREE.Mesh(cylZGeo(frontInner * 0.98, frontInner * 0.98, 0.002, 16), pbr.opticGlass);
+  frontLens.name = 'OpticLens';
+  frontLens.position.set(0, 0.005, zFront - 0.008);
+  frontLens.renderOrder = 2;
+  scopeGroup.add(frontLens);
 
   parent.add(scopeGroup);
+
+  if (sightAnchor) {
+    sightAnchor.position.set(0, y + 0.005, z + zRear);
+  }
 }
 
 function addCurvedMagazine(
@@ -417,12 +483,24 @@ function addIronSights(
   y: number,
   rearZ: number,
   frontZ: number,
+  sightAnchor?: THREE.Object3D,
 ): void {
-  addBox(parent, 0.024, 0.018, 0.018, mat, 0, y, rearZ);
-  addBox(parent, 0.006, 0.012, 0.006, dotMat, -0.007, y + 0.007, rearZ);
-  addBox(parent, 0.006, 0.012, 0.006, dotMat, 0.007, y + 0.007, rearZ);
-  addBox(parent, 0.012, 0.022, 0.014, mat, 0, y + 0.002, frontZ);
-  addBox(parent, 0.005, 0.008, 0.006, dotMat, 0, y + 0.012, frontZ);
+  // Open U-notch rear sight flanking cleanly on left & right + narrow crisp front post
+  addBox(parent, 0.024, 0.01, 0.016, mat, 0, y - 0.003, rearZ);
+  addBox(parent, 0.0045, 0.016, 0.014, mat, -0.008, y + 0.007, rearZ);
+  addBox(parent, 0.0045, 0.016, 0.014, mat, 0.008, y + 0.007, rearZ);
+  const rearL = addBox(parent, 0.003, 0.004, 0.004, dotMat, -0.008, y + 0.011, rearZ - 0.006);
+  rearL.name = 'SightDot';
+  const rearR = addBox(parent, 0.003, 0.004, 0.004, dotMat, 0.008, y + 0.011, rearZ - 0.006);
+  rearR.name = 'SightDot';
+
+  addBox(parent, 0.0045, 0.016, 0.01, mat, 0, y + 0.005, frontZ);
+  const frontTip = addBox(parent, 0.0035, 0.0035, 0.004, dotMat, 0, y + 0.0135, frontZ);
+  frontTip.name = 'SightDot';
+
+  if (sightAnchor) {
+    sightAnchor.position.set(0, y + 0.0162, rearZ);
+  }
 }
 
 function createBoltHandlePivot(
@@ -458,6 +536,10 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
   const eject = new THREE.Object3D();
   eject.name = 'EjectionAnchor';
 
+  const sight = new THREE.Object3D();
+  sight.name = 'SightAnchor';
+  sight.position.set(0, 0.105, 0.04);
+
   switch (def.id) {
     case 'scar': {
       // Monolithic FDE tactical rifle, adjustable boot stock, picatinny rails, curved mag, ACOG 2x scope
@@ -484,7 +566,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
 
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.polymerBlack, 0.029, 0.052, 0.16);
       root.add(bolt);
-      addOpticalScope(root, pbr, 'tactical', 0.106, 0.11);
+      addOpticalScope(root, pbr, 'tactical', 0.106, 0.11, sight);
 
       muzzle.position.set(0, 0.042, 0.728);
       eject.position.set(0.038, 0.048, 0.14);
@@ -516,7 +598,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.chrome, 0.026, 0.045, 0.13);
       root.add(bolt);
       addPicatinnyRail(root, pbr.gunmetal, 0.028, 0.16, 0.088, 0.08);
-      addOpticalScope(root, pbr, 'reflex', 0.108, 0.08);
+      addOpticalScope(root, pbr, 'reflex', 0.108, 0.08, sight);
 
       muzzle.position.set(0, 0.034, 0.72);
       eject.position.set(0.036, 0.048, 0.12);
@@ -545,7 +627,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
 
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.polymerBlack, 0.028, 0.05, 0.14);
       root.add(bolt);
-      addOpticalScope(root, pbr, 'marksman', 0.106, 0.11);
+      addOpticalScope(root, pbr, 'marksman', 0.106, 0.11, sight);
 
       muzzle.position.set(0, 0.042, 0.878);
       eject.position.set(0.036, 0.048, 0.13);
@@ -565,7 +647,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.016, 0.014, 0.045, pbr.gunmetal, 0, 0.038, 0.685, 8);
       // Triangle A-frame front sight + rear flip iron sight
       addBox(root, 0.018, 0.046, 0.038, pbr.bluedSteel, 0, 0.068, 0.43);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.092, -0.01, 0.43);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.092, -0.01, 0.43, sight);
       // Buffer tube & SOPMOD adjustable crane stock
       addCylZ(root, 0.017, 0.017, 0.20, pbr.gunmetal, 0, 0.036, -0.14, 10);
       addBox(root, 0.05, 0.086, 0.15, pbr.polymerBlack, 0, 0.018, -0.21);
@@ -611,7 +693,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.gunmetal, 0.026, 0.072, 0.075);
       root.add(bolt);
       addPicatinnyRail(root, pbr.gunmetal, 0.03, 0.2, 0.096, 0.13);
-      addOpticalScope(root, pbr, 'sniper', 0.124, 0.13);
+      addOpticalScope(root, pbr, 'sniper', 0.124, 0.13, sight);
 
       muzzle.position.set(0, 0.058, 0.965);
       eject.position.set(0.038, 0.074, 0.14);
@@ -632,7 +714,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.044, 0.105, 0.022, pbr.gunmetal, 0, -0.046, -0.29, 0.18, 0, 0);
       addTriggerAssembly(root, pbr.gunmetal, -0.02, 0.038);
       // Tangent rear & hooded front iron sights (NO scope)
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.076, 0.24, 0.79);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.076, 0.24, 0.79, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -659,7 +741,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       // Folded wire underfolder struts
       addCylZ(root, 0.006, 0.006, 0.23, pbr.gunmetal, -0.022, -0.016, 0.12, 6);
       addCylZ(root, 0.006, 0.006, 0.23, pbr.gunmetal, 0.022, -0.016, 0.12, 6);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.072, -0.01, 0.5);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.072, -0.01, 0.5, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -688,7 +770,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.028, 0.022, 0.19, pbr.polymerBlack, 0, 0.052, -0.14);
       addBox(root, 0.024, 0.018, 0.17, pbr.polymerBlack, 0, -0.005, -0.14, -0.26, 0, 0);
       addBox(root, 0.04, 0.098, 0.028, pbr.rubberGrip, 0, 0.016, -0.235);
-      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.098, 0.01, 0.26);
+      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.098, 0.01, 0.26, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -713,7 +795,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addTriggerAssembly(root, pbr.bluedSteel, -0.018, 0.04);
       addCylZ(root, 0.012, 0.013, 0.2, pbr.bluedSteel, 0, 0.036, 0.42, 10); // tri-lug barrel
       addCylY(root, 0.012, 0.012, 0.02, pbr.bluedSteel, 0, 0.075, 0.02, 8); // drum rear sight
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.075, 0.02, 0.36);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.075, 0.02, 0.36, sight);
       // Retractable wire rails & buttplate
       addCylZ(root, 0.007, 0.007, 0.18, pbr.gunmetal, -0.022, 0.034, -0.11, 6);
       addCylZ(root, 0.007, 0.007, 0.18, pbr.gunmetal, 0.022, 0.034, -0.11, 6);
@@ -747,7 +829,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.017, 0.017, 0.2, pbr.gunmetal, 0, 0.026, -0.14, 10);
       addBox(root, 0.046, 0.092, 0.13, pbr.polymerBlack, 0, 0.008, -0.22);
       addBox(root, 0.048, 0.106, 0.028, pbr.rubberGrip, 0, 0.002, -0.285);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.084, 0.03, 0.65);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.084, 0.03, 0.65, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -781,7 +863,9 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(breakPivot, 0.016, 0.017, 0.52, pbr.bluedSteel, 0.018, 0.018, 0.26, 10);
       addBox(breakPivot, 0.012, 0.014, 0.51, pbr.bluedSteel, 0, 0.032, 0.26); // top sighting rib
       addBox(breakPivot, 0.054, 0.036, 0.22, pbr.walnut, 0, -0.008, 0.14); // forend
-      addBox(breakPivot, 0.007, 0.009, 0.009, pbr.brass, 0, 0.042, 0.505); // brass bead sight
+      const bead = addBox(breakPivot, 0.007, 0.009, 0.009, pbr.brass, 0, 0.046, 0.505); // brass bead sight
+      bead.name = 'SightDot';
+      sight.position.set(0, 0.0725, 0.08);
 
       // Twin removable 12-gauge shells seated at breech
       const shellL = new THREE.Group();
@@ -817,7 +901,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       const slide = new THREE.Group();
       slide.name = 'SlideNode';
       addBox(slide, 0.038, 0.044, 0.175, pbr.chrome, 0, 0.044, 0.055);
-      addIronSights(slide, pbr.bluedSteel, pbr.sightDot, 0.068, -0.02, 0.22);
+      addIronSights(slide, pbr.bluedSteel, pbr.sightDot, 0.068, -0.02, 0.22, sight);
       root.add(slide);
 
       const mag = new THREE.Group();
@@ -842,7 +926,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       slide.name = 'SlideNode';
       addBox(slide, 0.031, 0.036, 0.195, pbr.bluedSteel, 0, 0.036, 0.068);
       addCylZ(slide, 0.009, 0.009, 0.02, pbr.chrome, 0, 0.036, 0.168, 8);
-      addIronSights(slide, pbr.gunmetal, pbr.sightDot, 0.057, -0.018, 0.155);
+      addIronSights(slide, pbr.gunmetal, pbr.sightDot, 0.057, -0.018, 0.155, sight);
       root.add(slide);
 
       const mag = new THREE.Group();
@@ -923,7 +1007,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.036, 0.036, 0.045, pbr.polymerBlack, 0, 0.082, -0.08);
       addBox(root, 0.036, 0.036, 0.045, pbr.polymerBlack, 0, 0.082, 0.21);
       addPicatinnyRail(root, pbr.gunmetal, 0.028, 0.22, 0.118, 0.06);
-      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.128, -0.07, 0.2);
+      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.128, -0.07, 0.2, sight);
       // Bullpup buttplate & barrel + folded side bipod legs
       addBox(root, 0.052, 0.11, 0.036, pbr.rubberGrip, 0, 0.015, -0.205);
       addCylZ(root, 0.013, 0.015, 0.32, pbr.bluedSteel, 0, 0.042, 0.42, 10);
@@ -957,7 +1041,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.014, 0.016, 0.34, pbr.bluedSteel, 0, 0.044, 0.41, 10);
       addCylZ(root, 0.018, 0.015, 0.052, pbr.gunmetal, 0, 0.044, 0.59, 8);
       addPicatinnyRail(root, pbr.gunmetal, 0.03, 0.2, 0.076, 0.12);
-      addOpticalScope(root, pbr, 'tactical', 0.104, 0.12);
+      addOpticalScope(root, pbr, 'tactical', 0.104, 0.12, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -983,7 +1067,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.032, 0.016, 0.24, pbr.gunmetal, 0, 0.098, 0.08);
       addBox(root, 0.03, 0.03, 0.035, pbr.gunmetal, 0, 0.078, -0.02);
       addBox(root, 0.03, 0.03, 0.035, pbr.gunmetal, 0, 0.078, 0.18);
-      addOpticalScope(root, pbr, 'reflex', 0.124, 0.08);
+      addOpticalScope(root, pbr, 'reflex', 0.124, 0.08, sight);
       // Integrated tactical suppressor shroud
       addCylZ(root, 0.022, 0.022, 0.26, pbr.polymerBlack, 0, 0.038, 0.36, 12);
       addCylZ(root, 0.014, 0.015, 0.04, pbr.gunmetal, 0, 0.038, 0.5, 10);
@@ -1011,7 +1095,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.046, 0.052, 0.22, pbr.polymerBlack, 0, 0.032, 0.37);
       addCylZ(root, 0.013, 0.015, 0.32, pbr.bluedSteel, 0, 0.04, 0.54, 10);
       addBox(root, 0.022, 0.026, 0.058, pbr.gunmetal, 0, 0.04, 0.71); // dual-chamber brake
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.092, 0.02, 0.55);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.092, 0.02, 0.55, sight);
       // Side-folding polymer stock
       addBox(root, 0.042, 0.068, 0.22, pbr.polymerBlack, 0, 0.018, -0.16, 0.1, 0, 0);
       addBox(root, 0.044, 0.1, 0.026, pbr.rubberGrip, 0, 0.002, -0.275);
@@ -1038,7 +1122,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.038, 0.088, 0.042, pbr.rubberGrip, 0, -0.062, -0.005, -0.28, 0, 0);
       addTriggerAssembly(root, pbr.gunmetal, -0.014, 0.046);
       addPicatinnyRail(root, pbr.gunmetal, 0.032, 0.28, 0.078, 0.15);
-      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.092, 0.02, 0.28);
+      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.092, 0.02, 0.28, sight);
       addCylZ(root, 0.015, 0.016, 0.15, pbr.bluedSteel, 0, 0.034, 0.36, 10);
       // Lightweight folding stock
       addBox(root, 0.026, 0.018, 0.19, pbr.polymerBlack, 0, 0.048, -0.11);
@@ -1068,7 +1152,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       // Elevated optical bridge + stubby flash hider
       addBox(root, 0.034, 0.042, 0.13, pbr.gunmetal, 0, 0.084, 0.2);
       addPicatinnyRail(root, pbr.gunmetal, 0.028, 0.12, 0.108, 0.2);
-      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.12, 0.15, 0.25);
+      addIronSights(root, pbr.gunmetal, pbr.sightDot, 0.12, 0.15, 0.25, sight);
       addCylZ(root, 0.014, 0.015, 0.12, pbr.bluedSteel, 0, 0.034, 0.31, 10);
 
       // Horizontal top-feeding P90 magazine!
@@ -1100,7 +1184,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.014, 0.016, 0.28, pbr.bluedSteel, 0, 0.042, 0.38, 10);
       addCylZ(root, 0.019, 0.019, 0.065, pbr.gunmetal, 0, 0.042, 0.33, 10);
       addCylZ(root, 0.017, 0.015, 0.05, pbr.bluedSteel, 0, 0.042, 0.54, 8);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.078, -0.01, 0.52);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.078, -0.01, 0.52, sight);
 
       // Signature underside drum magazine
       const mag = new THREE.Group();
@@ -1132,7 +1216,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addBox(root, 0.046, 0.016, 0.34, pbr.gunmetal, 0, 0.086, 0.16);
       addBox(root, 0.046, 0.09, 0.028, pbr.gunmetal, 0, 0.035, -0.16, -0.22, 0, 0);
       addBox(root, 0.048, 0.098, 0.026, pbr.rubberGrip, 0, 0.012, -0.26);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.096, 0.02, 0.66);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.096, 0.02, 0.66, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -1162,7 +1246,9 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(breakPivot, 0.0165, 0.0175, 0.42, pbr.gunmetal, 0.018, 0.018, 0.21, 10);
       addBox(breakPivot, 0.012, 0.014, 0.41, pbr.gunmetal, 0, 0.032, 0.21);
       addBox(breakPivot, 0.054, 0.034, 0.19, pbr.walnut, 0, -0.008, 0.12);
-      addBox(breakPivot, 0.007, 0.009, 0.009, pbr.brass, 0, 0.042, 0.405);
+      const bead = addBox(breakPivot, 0.007, 0.009, 0.009, pbr.brass, 0, 0.044, 0.405);
+      bead.name = 'SightDot';
+      sight.position.set(0, 0.0705, 0.08);
 
       const shellL = new THREE.Group();
       shellL.name = 'ShellLeft';
@@ -1208,7 +1294,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.polymerBlack, 0.025, 0.068, 0.07);
       root.add(bolt);
       addPicatinnyRail(root, pbr.gunmetal, 0.028, 0.2, 0.092, 0.12);
-      addOpticalScope(root, pbr, 'sniper', 0.12, 0.12);
+      addOpticalScope(root, pbr, 'sniper', 0.12, 0.12, sight);
 
       muzzle.position.set(0, 0.056, 0.94);
       eject.position.set(0.036, 0.07, 0.13);
@@ -1239,7 +1325,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
 
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.gunmetal, 0.025, 0.046, 0.13);
       root.add(bolt);
-      addOpticalScope(root, pbr, 'marksman', 0.104, 0.1);
+      addOpticalScope(root, pbr, 'marksman', 0.104, 0.1, sight);
 
       muzzle.position.set(0, 0.042, 0.96);
       eject.position.set(0.034, 0.048, 0.12);
@@ -1268,7 +1354,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
 
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.gunmetal, 0.025, 0.044, 0.1);
       root.add(bolt);
-      addOpticalScope(root, pbr, 'marksman', 0.104, 0.08);
+      addOpticalScope(root, pbr, 'marksman', 0.104, 0.08, sight);
 
       muzzle.position.set(0, 0.044, 0.65);
       eject.position.set(0.034, 0.048, 0.09);
@@ -1299,7 +1385,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
 
       const bolt = createBoltHandlePivot(pbr.chrome, pbr.polymerBlack, 0.026, 0.048, 0.14);
       root.add(bolt);
-      addOpticalScope(root, pbr, 'marksman', 0.106, 0.11);
+      addOpticalScope(root, pbr, 'marksman', 0.106, 0.11, sight);
 
       muzzle.position.set(0, 0.042, 0.98);
       eject.position.set(0.034, 0.048, 0.13);
@@ -1316,7 +1402,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       slide.name = 'SlideNode';
       addBox(slide, 0.032, 0.038, 0.205, pbr.gunmetal, 0, 0.038, 0.07);
       addCylZ(slide, 0.011, 0.011, 0.038, pbr.bluedSteel, 0, 0.038, 0.186, 10);
-      addIronSights(slide, pbr.bluedSteel, pbr.sightDot, 0.06, -0.02, 0.16);
+      addIronSights(slide, pbr.bluedSteel, pbr.sightDot, 0.06, -0.02, 0.16, sight);
       root.add(slide);
 
       const mag = new THREE.Group();
@@ -1340,7 +1426,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.014, 0.015, 0.16, pbr.chrome, 0, 0.042, 0.2, 10);
       addBox(root, 0.014, 0.012, 0.15, pbr.chrome, 0, 0.055, 0.195);
       addCylZ(root, 0.008, 0.008, 0.12, pbr.gunmetal, 0, 0.024, 0.18, 8);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.066, 0.01, 0.265);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.066, 0.01, 0.265, sight);
 
       const mag = new THREE.Group();
       mag.name = 'MagazineNode';
@@ -1371,7 +1457,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.011, 0.011, 0.22, pbr.gunmetal, -0.04, -0.012, 0.48, 8);
       addCylZ(root, 0.011, 0.011, 0.22, pbr.gunmetal, 0.04, -0.012, 0.48, 8);
       addPicatinnyRail(root, pbr.gunmetal, 0.034, 0.18, 0.104, 0.12);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.116, 0.04, 0.72);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.116, 0.04, 0.72, sight);
       // Tubular SAW buttstock
       addBox(root, 0.052, 0.072, 0.24, pbr.polymerBlack, 0, 0.028, -0.17);
       addBox(root, 0.054, 0.112, 0.032, pbr.rubberGrip, 0, 0.012, -0.295);
@@ -1402,7 +1488,7 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.022, 0.017, 0.06, pbr.gunmetal, 0, 0.054, 0.8, 10);
       addCylZ(root, 0.012, 0.012, 0.24, pbr.gunmetal, -0.042, -0.01, 0.58, 8);
       addCylZ(root, 0.012, 0.012, 0.24, pbr.gunmetal, 0.042, -0.01, 0.58, 8);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.098, 0.03, 0.72);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.098, 0.03, 0.72, sight);
       // Heavy inline buttstock
       addBox(root, 0.056, 0.088, 0.24, pbr.polymerBlack, 0, 0.024, -0.18);
       addBox(root, 0.058, 0.115, 0.03, pbr.rubberGrip, 0, 0.014, -0.305);
@@ -1436,7 +1522,10 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
       addCylZ(root, 0.022, 0.014, 0.055, pbr.bluedSteel, 0, 0.038, 0.82, 10); // conical hider
       addCylZ(root, 0.009, 0.009, 0.22, pbr.gunmetal, -0.034, -0.008, 0.5, 8);
       addCylZ(root, 0.009, 0.009, 0.22, pbr.gunmetal, 0.034, -0.008, 0.5, 8);
-      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.072, -0.02, 0.64);
+      // Tall rear & front sight risers cleanly clearing the top pan drum (y <= 0.116)
+      addBox(root, 0.014, 0.056, 0.018, pbr.bluedSteel, 0, 0.09, -0.02);
+      addBox(root, 0.01, 0.064, 0.014, pbr.bluedSteel, 0, 0.088, 0.64);
+      addIronSights(root, pbr.bluedSteel, pbr.sightDot, 0.122, -0.02, 0.64, sight);
 
       // Iconic top-mounted flat 47-round pan drum magazine ("Dinner Plate")
       const mag = new THREE.Group();
@@ -1465,11 +1554,67 @@ export function buildProceduralWeaponGroup(def: WeaponDefinition): THREE.Group {
     }
   }
 
-  root.add(muzzle, eject);
+  root.add(muzzle, eject, sight);
   return root;
 }
 
-function collectRigNodes(root: THREE.Group): WeaponRigNodes {
+interface WeaponSightFallbackSpec {
+  y: number;
+  z: number;
+  style: WeaponSightStyle;
+  eyeRelief: number;
+}
+
+const WEAPON_SIGHT_FALLBACK: Readonly<Record<string, WeaponSightFallbackSpec>> = {
+  scar: { y: 0.111, z: 0.015, style: 'tactical', eyeRelief: 0.085 },
+  aug: { y: 0.109, z: 0.025, style: 'tactical', eyeRelief: 0.085 },
+  parafal: { y: 0.111, z: -0.005, style: 'marksman', eyeRelief: 0.095 },
+  svd: { y: 0.109, z: -0.015, style: 'marksman', eyeRelief: 0.095 },
+  vss: { y: 0.109, z: -0.035, style: 'marksman', eyeRelief: 0.095 },
+  dragunov: { y: 0.111, z: -0.005, style: 'marksman', eyeRelief: 0.095 },
+  awm: { y: 0.129, z: -0.005, style: 'sniper', eyeRelief: 0.1 },
+  m24: { y: 0.125, z: -0.015, style: 'sniper', eyeRelief: 0.1 },
+  ak24: { y: 0.122, z: 0.064, style: 'reflex', eyeRelief: 0.15 },
+  groza: { y: 0.138, z: 0.064, style: 'reflex', eyeRelief: 0.15 },
+  m4a1: { y: 0.1082, z: -0.01, style: 'iron', eyeRelief: 0.19 },
+  kar98k: { y: 0.0922, z: 0.24, style: 'iron', eyeRelief: 0.19 },
+  mp40: { y: 0.0882, z: -0.01, style: 'iron', eyeRelief: 0.18 },
+  ump: { y: 0.1142, z: 0.01, style: 'iron', eyeRelief: 0.18 },
+  mp5: { y: 0.0912, z: 0.02, style: 'iron', eyeRelief: 0.18 },
+  m1014: { y: 0.1002, z: 0.03, style: 'iron', eyeRelief: 0.19 },
+  m1887: { y: 0.0725, z: 0.08, style: 'iron', eyeRelief: 0.19 },
+  desert_eagle: { y: 0.0842, z: -0.02, style: 'iron', eyeRelief: 0.25 },
+  glock: { y: 0.0732, z: -0.018, style: 'iron', eyeRelief: 0.25 },
+  famas: { y: 0.1442, z: -0.07, style: 'iron', eyeRelief: 0.18 },
+  an94: { y: 0.1082, z: 0.02, style: 'iron', eyeRelief: 0.19 },
+  vector: { y: 0.1082, z: 0.02, style: 'iron', eyeRelief: 0.18 },
+  p90: { y: 0.1362, z: 0.15, style: 'iron', eyeRelief: 0.18 },
+  thompson: { y: 0.0942, z: -0.01, style: 'iron', eyeRelief: 0.19 },
+  spas12: { y: 0.1122, z: 0.02, style: 'iron', eyeRelief: 0.19 },
+  double_barrel: { y: 0.0705, z: 0.08, style: 'iron', eyeRelief: 0.19 },
+  usp: { y: 0.0762, z: -0.02, style: 'iron', eyeRelief: 0.25 },
+  m1917: { y: 0.0822, z: 0.01, style: 'iron', eyeRelief: 0.25 },
+  m249: { y: 0.1322, z: 0.04, style: 'iron', eyeRelief: 0.19 },
+  m60: { y: 0.1142, z: 0.03, style: 'iron', eyeRelief: 0.19 },
+  dp28: { y: 0.1382, z: -0.02, style: 'iron', eyeRelief: 0.19 },
+  combat_knife: { y: 0.05, z: 0.02, style: 'melee', eyeRelief: 0.28 },
+  baseball_bat: { y: 0.05, z: 0.02, style: 'melee', eyeRelief: 0.28 },
+};
+
+function inferSightSpec(def: WeaponDefinition): WeaponSightFallbackSpec {
+  const known = WEAPON_SIGHT_FALLBACK[def.id];
+  if (known) return known;
+  const cat = def.type.toUpperCase();
+  if (cat === 'MELEE') return { y: 0.05, z: 0.02, style: 'melee', eyeRelief: 0.28 };
+  if (cat === 'PISTOL') return { y: 0.075, z: -0.018, style: 'iron', eyeRelief: 0.25 };
+  if (cat === 'SNIPER') return { y: 0.125, z: 0.0, style: 'sniper', eyeRelief: 0.1 };
+  const ret = def.scope?.reticleStyle;
+  if (ret === 'marksman') return { y: 0.11, z: 0.0, style: 'marksman', eyeRelief: 0.095 };
+  if (ret === 'tactical') return { y: 0.11, z: 0.015, style: 'tactical', eyeRelief: 0.085 };
+  return { y: 0.105, z: 0.02, style: 'iron', eyeRelief: 0.19 };
+}
+
+function collectRigNodes(root: THREE.Group, def?: WeaponDefinition): WeaponRigNodes {
   let muzzleAnchor = root.getObjectByName('MuzzleAnchor');
   if (!muzzleAnchor) {
     muzzleAnchor = new THREE.Object3D();
@@ -1486,6 +1631,30 @@ function collectRigNodes(root: THREE.Group): WeaponRigNodes {
     root.add(ejectionAnchor);
   }
 
+  const fallbackSpec = def
+    ? inferSightSpec(def)
+    : { y: 0.105, z: 0.02, style: 'iron' as WeaponSightStyle, eyeRelief: 0.19 };
+
+  let sightAnchor = root.getObjectByName('SightAnchor');
+  if (!sightAnchor) {
+    sightAnchor = new THREE.Object3D();
+    sightAnchor.name = 'SightAnchor';
+    sightAnchor.position.set(0, fallbackSpec.y, fallbackSpec.z);
+    root.add(sightAnchor);
+  }
+
+  // Ensure any OpticLens meshes cloned from GLB remain clear translucent crystal
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.name === 'OpticLens' && mesh.material instanceof THREE.MeshStandardMaterial) {
+      mesh.material.transparent = true;
+      mesh.material.opacity = 0.11;
+      mesh.material.depthWrite = false;
+      mesh.renderOrder = 2;
+    }
+  });
+
   const magazineNode = root.getObjectByName('MagazineNode') ?? null;
   const boltHandleNode = root.getObjectByName('BoltHandleNode') ?? null;
   const slideNode = root.getObjectByName('SlideNode') ?? null;
@@ -1497,6 +1666,10 @@ function collectRigNodes(root: THREE.Group): WeaponRigNodes {
     root,
     muzzleAnchor,
     ejectionAnchor,
+    sightAnchor,
+    sightRestPos: sightAnchor.position.clone(),
+    sightStyle: fallbackSpec.style,
+    adsEyeRelief: fallbackSpec.eyeRelief,
     magazineNode,
     magazineRestPos: magazineNode ? magazineNode.position.clone() : new THREE.Vector3(),
     magazineRestRot: magazineNode ? magazineNode.rotation.clone() : new THREE.Euler(),
@@ -1517,7 +1690,7 @@ export function instantiateWeaponRig(def: WeaponDefinition): WeaponRigNodes {
     : buildProceduralWeaponGroup(def);
   root.name = `weapon_${def.id}`;
   root.userData.weaponId = def.id;
-  return collectRigNodes(root);
+  return collectRigNodes(root, def);
 }
 
 export interface WeaponSkinStyleInput {
@@ -1593,8 +1766,12 @@ export function applyWeaponSkinToGroup(
       return;
     }
 
-    // Preserve optics glass and glowing sight dots
-    if (pbr && (baseMat === pbr.opticGlass || baseMat === pbr.sightDot)) {
+    // Preserve optics glass and glowing sight dots (for both procedural & GLB rigs)
+    if (
+      mesh.name === 'OpticLens' ||
+      mesh.name === 'SightDot' ||
+      (pbr && (baseMat === pbr.opticGlass || baseMat === pbr.sightDot))
+    ) {
       meshIndex++;
       return;
     }

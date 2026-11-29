@@ -4,6 +4,7 @@ import type { AssetManager } from '../core/AssetManager';
 import type { QualityPreset } from '../core/Types';
 import { i18n } from '../i18n/I18nManager';
 import { clamp } from '../utils/MathUtils';
+import type { ImpactSurfaceType } from '../weapons/IWeaponSystem';
 import {
   BuildingSystem,
   evaluateWalkableSurfaceY,
@@ -45,6 +46,7 @@ export interface CircleCollider {
   z: number;
   radius: number;
   topY: number;
+  surface?: ImpactSurfaceType;
 }
 
 export interface RoadHeightField {
@@ -355,7 +357,7 @@ export class MapLoader {
       plinth.castShadow = true;
       beaconGroup.add(plinth);
       cameraCollisionMeshes.push(plinth);
-      circleColliders.push({ x: 0, z: -4.4, radius: 1.65, topY: 0.55 });
+      circleColliders.push({ x: 0, z: -4.4, radius: 1.65, topY: 0.55, surface: 'metal' });
 
       for (let i = 0; i < 3; i++) {
         const a = (i * Math.PI * 2) / 3;
@@ -397,7 +399,7 @@ export class MapLoader {
       crateGroup.add(crateBody, crateLid, crateStrip);
       root.add(crateGroup);
       cameraCollisionMeshes.push(crateBody);
-      circleColliders.push({ x: 3.8, z: 2.2, radius: 0.9, topY: crateY + 1.1 });
+      circleColliders.push({ x: 3.8, z: 2.2, radius: 0.9, topY: crateY + 1.1, surface: 'metal' });
 
       this.buildPlazaBenches(
         config,
@@ -737,7 +739,7 @@ export class MapLoader {
       plinth.castShadow = true;
       beaconGroup.add(plinth);
       cameraCollisionMeshes.push(plinth);
-      circleColliders.push({ x: 0, z: -4.4, radius: 1.65, topY: 0.55 });
+      circleColliders.push({ x: 0, z: -4.4, radius: 1.65, topY: 0.55, surface: 'metal' });
 
       for (let i = 0; i < 3; i++) {
         const a = (i * Math.PI * 2) / 3;
@@ -778,7 +780,7 @@ export class MapLoader {
       crateGroup.add(crateBody, crateLid, crateStrip);
       root.add(crateGroup);
       cameraCollisionMeshes.push(crateBody);
-      circleColliders.push({ x: 3.8, z: 2.2, radius: 0.9, topY: crateY + 1.1 });
+      circleColliders.push({ x: 3.8, z: 2.2, radius: 0.9, topY: crateY + 1.1, surface: 'metal' });
 
       onStage?.(i18n.t('loading.stage.buildings'));
       await nextFrameYield();
@@ -1182,6 +1184,7 @@ export class MapLoader {
         minY: groundY,
         maxY: groundY + 0.92,
         steppable: true,
+        surface: 'wood',
       });
 
       for (const sx of [-0.44, 0.44]) {
@@ -1357,6 +1360,7 @@ export class MapLoader {
         startY: deckY,
         endY: deckY,
         undersideY: deckY - 0.28,
+        surface: 'concrete',
       });
 
       // Add stepped approach ramps whenever bank elevation differs from bridge deck
@@ -1395,6 +1399,7 @@ export class MapLoader {
           endY: deckY,
           undersideY: bankY - 0.25,
           stairSteps: rampSteps,
+          surface: 'concrete',
         });
       };
       addApproachRamp(-1, end1Y);
@@ -1422,6 +1427,7 @@ export class MapLoader {
           minY: deckY,
           maxY: deckY + 1.05,
           steppable: false,
+          surface: 'metal',
         });
       }
 
@@ -1764,6 +1770,9 @@ export class MapLoader {
 
       const topY = baseY + obs.height + 0.12;
 
+      const obsSurface: ImpactSurfaceType =
+        obs.kind === 'container' ? 'metal' : obs.kind === 'crate' ? 'wood' : 'concrete';
+
       volumeColliders.push({
         cx: obs.x,
         cz: obs.z,
@@ -1774,6 +1783,7 @@ export class MapLoader {
         minY: baseY,
         maxY: topY,
         steppable: obs.height <= 0.65,
+        surface: obsSurface,
       });
 
       if (
@@ -1793,6 +1803,7 @@ export class MapLoader {
           startY: topY,
           endY: topY,
           undersideY: baseY,
+          surface: obsSurface,
         });
       }
     }
@@ -2145,7 +2156,7 @@ export class MapLoader {
           bucketCols[b].push(tint.r, tint.g, tint.b);
 
           if (Math.hypot(x, z) < config.radiusMeters) {
-            circleColliders.push({ x, z, radius: 0.36 * s, topY: y + 2.6 * s });
+            circleColliders.push({ x, z, radius: 0.36 * s, topY: y + 2.6 * s, surface: 'wood' });
           }
           placed++;
         }
@@ -2271,7 +2282,7 @@ export class MapLoader {
         }
 
         if (Math.hypot(x, z) < config.radiusMeters) {
-          circleColliders.push({ x, z, radius: 0.45 * s, topY: y + 4.8 });
+          circleColliders.push({ x, z, radius: 0.45 * s, topY: y + 4.8, surface: 'wood' });
         }
         placed++;
       }
@@ -2347,7 +2358,7 @@ export class MapLoader {
         canopyColors[b].push(tint.r, tint.g, tint.b);
 
         if (Math.hypot(x, z) < config.radiusMeters) {
-          circleColliders.push({ x, z, radius: 0.48 * s, topY: y + 4.8 });
+          circleColliders.push({ x, z, radius: 0.48 * s, topY: y + 4.8, surface: 'wood' });
         }
         placed++;
       }

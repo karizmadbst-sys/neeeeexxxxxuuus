@@ -171,6 +171,7 @@ interface MatchPlayerState {
   isCrouching: boolean;
   isSprinting: boolean;
   isGrounded: boolean;
+  isAiming: boolean;
   isAlive: boolean;
   health: number;
   maxHealth: number;
@@ -969,9 +970,11 @@ export class RankedMatchServer {
         );
         if (originDist > 4.2) return;
 
+        const tof = isMeleeWeapon ? 0 : distance / Math.max(40, spec.bulletSpeed);
+        const dropCompY = isMeleeWeapon ? 0 : 0.5 * spec.gravityMps2 * tof * tof;
         const { dist: rayMissDist } = pointToRayDistance(
           victim.x,
-          victim.y + 0.95,
+          victim.y + 0.95 + dropCompY,
           victim.z,
           p.ox,
           p.oy,
@@ -1849,6 +1852,7 @@ export class RankedMatchServer {
         isCrouching: false,
         isSprinting: false,
         isGrounded: true,
+        isAiming: false,
         isAlive: true,
         health: 200,
         maxHealth: 200,
@@ -1963,6 +1967,7 @@ export class RankedMatchServer {
       isCrouching: false,
       isSprinting: false,
       isGrounded: true,
+      isAiming: false,
       isAlive: true,
       health: 200,
       maxHealth: 200,
@@ -2055,6 +2060,7 @@ export class RankedMatchServer {
         isCrouching: p.isCrouching,
         isSprinting: p.isSprinting,
         isGrounded: p.isGrounded,
+        isAiming: p.isAiming,
         isAlive: p.isAlive,
         health: p.health,
         shield: p.shield,
@@ -2106,6 +2112,7 @@ export class RankedMatchServer {
         isCrouching: p.isCrouching,
         isSprinting: p.isSprinting,
         isGrounded: p.isGrounded,
+        isAiming: p.isAiming,
         isAlive: p.isAlive,
         health: p.health,
         maxHealth: p.maxHealth,
@@ -2183,6 +2190,7 @@ export class RankedMatchServer {
     mp.isCrouching = Boolean(p.isCrouching);
     mp.isSprinting = Boolean(p.isSprinting);
     mp.isGrounded = Boolean(p.isGrounded);
+    mp.isAiming = Boolean(p.isAiming);
     mp.activeWeaponId =
       p.activeWeaponId && RANKED_WEAPON_STATS[p.activeWeaponId]
         ? p.activeWeaponId

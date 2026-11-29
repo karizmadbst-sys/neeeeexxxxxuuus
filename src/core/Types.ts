@@ -106,6 +106,10 @@ export interface AudioSettings {
 
 export type GlooWallPlacementMode = 'auto' | 'manual';
 
+export type CameraPerspective = 'tps' | 'fps';
+
+export type TpsShoulderSide = 'right' | 'left';
+
 export interface ControlSettings {
   lookSensitivity: number;
   adsSensitivity: number;
@@ -114,6 +118,10 @@ export interface ControlSettings {
   touchControlsEnabled: 'auto' | 'always' | 'off';
   aimAssistStrength: number;
   glooPlacementMode: GlooWallPlacementMode;
+  cameraPerspective: CameraPerspective;
+  tpsDistance: number;
+  tpsHeightOffset: number;
+  tpsShoulderSide: TpsShoulderSide;
 }
 
 export type AppLanguage = 'en' | 'ar' | 'es';

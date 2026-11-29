@@ -95,6 +95,7 @@ export class Player implements Subsystem {
       vaultProgress: 0,
       vaultSillHands: null,
       isAiming: false,
+      aimPitch: 0,
       isLobby: false,
       weaponId: null,
       animationState: 'Idle',
@@ -186,6 +187,10 @@ export class Player implements Subsystem {
 
   setIsAiming(isAiming: boolean): void {
     this.snapshot.isAiming = isAiming;
+  }
+
+  setAimPitch(pitch: number): void {
+    this.snapshot.aimPitch = Number.isFinite(pitch) ? pitch : 0;
   }
 
   setLobbyMode(isLobby: boolean): void {
@@ -319,6 +324,7 @@ export class Player implements Subsystem {
     this.movement.resetToSpawn(x, z);
     this.animationController.clearAction();
     this.stopEmote();
+    this.snapshot.aimPitch = 0;
     this.snapshot.airborneBankRad = 0;
     this.snapshot.reloadProgress = 0;
     this.snapshot.healingState = null;

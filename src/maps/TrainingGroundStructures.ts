@@ -596,6 +596,7 @@ export function buildTrainingGroundStructures(
     startY: YARD_PAD_TOP_Y,
     endY: YARD_PAD_TOP_Y,
     undersideY: YARD_PAD_TOP_Y - 0.16,
+    surface: 'concrete',
   });
 
   // Chain-link Perimeter Fence with 4 wide 7m Gates (N, S, E, W)
@@ -665,6 +666,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: YARD_PAD_TOP_Y + fenceH,
       steppable: false,
+      surface: 'metal',
     });
 
     const postCount = Math.max(2, Math.round(len / 3.5) + 1);
@@ -730,7 +732,7 @@ export function buildTrainingGroundStructures(
 
     lg.add(pole, arm, head, lens);
     yardGroup.add(lg);
-    circleColliders.push({ x: ls.x, z: ls.z, radius: 0.2, topY: YARD_PAD_TOP_Y + 5.5 });
+    circleColliders.push({ x: ls.x, z: ls.z, radius: 0.2, topY: YARD_PAD_TOP_Y + 5.5, surface: 'metal' });
   }
 
   // =========================================================================
@@ -888,6 +890,7 @@ export function buildTrainingGroundStructures(
           minY: baseY,
           maxY: topY,
           steppable: false,
+          surface: 'metal',
         });
       }
 
@@ -903,6 +906,7 @@ export function buildTrainingGroundStructures(
         startY: baseY + 0.08,
         endY: baseY + 0.08,
         undersideY: baseY,
+        surface: 'wood',
       });
       walkableSurfaces.push({
         kind: 'slab',
@@ -915,6 +919,7 @@ export function buildTrainingGroundStructures(
         startY: topY,
         endY: topY,
         undersideY: topY - 0.16,
+        surface: 'metal',
       });
     } else {
       const body = new THREE.Mesh(closedBodyGeo, closedFaceMats);
@@ -949,6 +954,7 @@ export function buildTrainingGroundStructures(
         minY: baseY,
         maxY: topY - 0.04,
         steppable: false,
+        surface: 'metal',
       });
 
       walkableSurfaces.push({
@@ -962,6 +968,7 @@ export function buildTrainingGroundStructures(
         startY: topY,
         endY: topY,
         undersideY: topY - 0.16,
+        surface: 'metal',
       });
     }
 
@@ -1061,7 +1068,7 @@ export function buildTrainingGroundStructures(
     dummy.updateMatrix();
     barrelRingIM.setMatrixAt(i * 2 + 1, dummy.matrix);
 
-    circleColliders.push({ x: b.x, z: b.z, radius: 0.4, topY: b.y + 0.95 });
+    circleColliders.push({ x: b.x, z: b.z, radius: 0.4, topY: b.y + 0.95, surface: 'wood' });
   }
   barrelIM.instanceMatrix.needsUpdate = true;
   barrelRingIM.instanceMatrix.needsUpdate = true;
@@ -1133,6 +1140,7 @@ export function buildTrainingGroundStructures(
       minY: YARD_PAD_TOP_Y,
       maxY: topY,
       steppable: ps.layers <= 2,
+      surface: 'wood',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -1145,6 +1153,7 @@ export function buildTrainingGroundStructures(
       startY: topY,
       endY: topY,
       undersideY: YARD_PAD_TOP_Y,
+      surface: 'wood',
     });
   }
   palletWoodIM.instanceMatrix.needsUpdate = true;
@@ -1232,6 +1241,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 0.76,
       steppable: false,
+      surface: 'wood',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -1244,6 +1254,7 @@ export function buildTrainingGroundStructures(
       startY: 0.78,
       endY: 0.78,
       undersideY: 0.66,
+      surface: 'wood',
     });
   }
 
@@ -1266,6 +1277,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 3.8,
       steppable: false,
+      surface: 'metal',
     });
   }
   const armorySignTex = createSignTexture('TRAINING GROUND', 'ARMORY · CONTAINER YARD', '#f97316');
@@ -1342,6 +1354,7 @@ export function buildTrainingGroundStructures(
         minY: 0,
         maxY: 3.45,
         steppable: false,
+        surface: 'metal',
       });
     }
     // Stall lane dividers at firing line
@@ -1358,6 +1371,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 1.65,
       steppable: false,
+      surface: 'metal',
     });
   }
 
@@ -1385,6 +1399,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 0.76,
       steppable: false,
+      surface: 'wood',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -1397,6 +1412,7 @@ export function buildTrainingGroundStructures(
       startY: 0.78,
       endY: 0.78,
       undersideY: 0.66,
+      surface: 'wood',
     });
   }
 
@@ -1474,6 +1490,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 2.35,
       steppable: false,
+      surface: 'wood',
     });
   }
 
@@ -1495,6 +1512,7 @@ export function buildTrainingGroundStructures(
     minY: 0,
     maxY: 4.5,
     steppable: false,
+    surface: 'dirt',
   });
   trackSector(rangeGroup, -78.0, 1.5, -69.5, 95, false, false);
 
@@ -1544,6 +1562,7 @@ export function buildTrainingGroundStructures(
         minY: towerY,
         maxY: towerY + towerH + 2.7,
         steppable: false,
+        surface: 'metal',
       });
     }
   }
@@ -1560,9 +1579,9 @@ export function buildTrainingGroundStructures(
   cameraCollisionMeshes.push(railNorth, railSouth, railEast);
 
   volumeColliders.push(
-    { cx: towerX, cz: towerZ - 2.42, halfW: 2.5, halfD: 0.1, cosY: 1, sinY: 0, minY: towerY + towerH, maxY: towerY + towerH + 1.0, steppable: false },
-    { cx: towerX, cz: towerZ + 2.42, halfW: 2.5, halfD: 0.1, cosY: 1, sinY: 0, minY: towerY + towerH, maxY: towerY + towerH + 1.0, steppable: false },
-    { cx: towerX + 2.42, cz: towerZ, halfW: 0.1, halfD: 2.5, cosY: 1, sinY: 0, minY: towerY + towerH, maxY: towerY + towerH + 1.0, steppable: false },
+    { cx: towerX, cz: towerZ - 2.42, halfW: 2.5, halfD: 0.1, cosY: 1, sinY: 0, minY: towerY + towerH, maxY: towerY + towerH + 1.0, steppable: false, surface: 'metal' },
+    { cx: towerX, cz: towerZ + 2.42, halfW: 2.5, halfD: 0.1, cosY: 1, sinY: 0, minY: towerY + towerH, maxY: towerY + towerH + 1.0, steppable: false, surface: 'metal' },
+    { cx: towerX + 2.42, cz: towerZ, halfW: 0.1, halfD: 2.5, cosY: 1, sinY: 0, minY: towerY + towerH, maxY: towerY + towerH + 1.0, steppable: false, surface: 'metal' },
   );
 
   walkableSurfaces.push({
@@ -1576,6 +1595,7 @@ export function buildTrainingGroundStructures(
     startY: towerY + towerH,
     endY: towerY + towerH,
     undersideY: towerY + towerH - 0.24,
+    surface: 'concrete',
   });
 
   // External Staircase ascending from South (+Z) up to West Deck Entrance
@@ -1605,6 +1625,7 @@ export function buildTrainingGroundStructures(
     endY: towerY + towerH,
     undersideY: towerY - 0.5,
     stairSteps,
+    surface: 'wood',
   });
   // Connecting landing bridge from stair top (x=-3.35, z=+2.3) onto deck
   const landingGeo = new THREE.BoxGeometry(2.1, 0.2, 2.2);
@@ -1623,6 +1644,7 @@ export function buildTrainingGroundStructures(
     startY: towerY + towerH,
     endY: towerY + towerH,
     undersideY: towerY + towerH - 0.2,
+    surface: 'metal',
   });
   trackSector(towerGroup, towerX, towerY + 3.0, towerZ, 8.5, false, false);
 
@@ -1655,6 +1677,7 @@ export function buildTrainingGroundStructures(
     startY: ridgeY + 0.3,
     endY: ridgeY + 0.3,
     undersideY: ridgeY - 0.1,
+    surface: 'concrete',
   });
 
   for (const bx of [-3.0, 3.0]) {
@@ -1673,6 +1696,7 @@ export function buildTrainingGroundStructures(
       minY: ridgeY,
       maxY: ridgeY + 1.25,
       steppable: false,
+      surface: 'dirt',
     });
   }
   trackSector(ridgeGroup, ridgeX, ridgeY + 0.8, ridgeZ, 8.0, false, false);
@@ -1695,7 +1719,7 @@ export function buildTrainingGroundStructures(
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     boundIM.setMatrixAt(i, dummy.matrix);
-    circleColliders.push({ x: bx, z: bz, radius: 0.25, topY: by + 1.35 });
+    circleColliders.push({ x: bx, z: bz, radius: 0.25, topY: by + 1.35, surface: 'metal' });
   }
   boundIM.instanceMatrix.needsUpdate = true;
   boundIM.computeBoundingSphere();
@@ -1745,7 +1769,7 @@ export function buildTrainingGroundStructures(
     dummy.updateMatrix();
     ringCone2IM.setMatrixAt(i, dummy.matrix);
 
-    circleColliders.push({ x: tx, z: tz, radius: 0.45 * sc, topY: ty + 6.5 * sc });
+    circleColliders.push({ x: tx, z: tz, radius: 0.45 * sc, topY: ty + 6.5 * sc, surface: 'wood' });
   }
   ringTrunkIM.instanceMatrix.needsUpdate = true;
   ringCone1IM.instanceMatrix.needsUpdate = true;
@@ -1838,6 +1862,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 0.76,
       steppable: false,
+      surface: 'wood',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -1850,6 +1875,7 @@ export function buildTrainingGroundStructures(
       startY: 0.78,
       endY: 0.78,
       undersideY: 0.66,
+      surface: 'wood',
     });
   }
 
@@ -1880,6 +1906,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 3.8,
       steppable: false,
+      surface: 'metal',
     });
   }
   const dmgSign = new THREE.Mesh(dmgArchGeo, dmgSignMat);
@@ -1911,6 +1938,7 @@ export function buildTrainingGroundStructures(
     minY: 0,
     maxY: 3.2,
     steppable: false,
+    surface: 'dirt',
   });
   trackSector(dmgGroup, 48.0, 1.5, 30.0, 28, false, false);
 
@@ -1939,6 +1967,7 @@ export function buildTrainingGroundStructures(
     startY: 0.05,
     endY: 0.05,
     undersideY: -0.11,
+    surface: 'concrete',
   });
 
   // Course Entry Sign Arch at (-51, 39.8)
@@ -1968,6 +1997,7 @@ export function buildTrainingGroundStructures(
       minY: 0,
       maxY: 3.8,
       steppable: false,
+      surface: 'metal',
     });
   }
   const obsSign = new THREE.Mesh(obsArchGeo, obsSignMat);
@@ -1997,6 +2027,7 @@ export function buildTrainingGroundStructures(
       minY: 0.05,
       maxY: 0.05 + h,
       steppable: false,
+      surface: 'metal',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -2009,6 +2040,7 @@ export function buildTrainingGroundStructures(
       startY: 0.05 + h,
       endY: 0.05 + h,
       undersideY: 0.05,
+      surface: 'metal',
     });
   }
 
@@ -2039,6 +2071,7 @@ export function buildTrainingGroundStructures(
         minY: 0.05,
         maxY: 1.72,
         steppable: false,
+        surface: 'metal',
       });
     }
     // Overhead beam collider with minY = 1.27m so crouching/proning passes cleanly underneath!
@@ -2052,6 +2085,7 @@ export function buildTrainingGroundStructures(
       minY: 1.27,
       maxY: 1.72,
       steppable: false,
+      surface: 'metal',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -2064,6 +2098,7 @@ export function buildTrainingGroundStructures(
       startY: 1.72,
       endY: 1.72,
       undersideY: 1.27,
+      surface: 'metal',
     });
   }
 
@@ -2091,6 +2126,7 @@ export function buildTrainingGroundStructures(
       minY: 0.05,
       maxY: 1.5,
       steppable: false,
+      surface: 'concrete',
     });
   }
 
@@ -2122,6 +2158,7 @@ export function buildTrainingGroundStructures(
       minY: 0.05,
       maxY: 0.05 + pb.h - 0.04,
       steppable: i === 0,
+      surface: i % 2 === 0 ? 'wood' : 'concrete',
     });
     walkableSurfaces.push({
       kind: 'slab',
@@ -2134,6 +2171,7 @@ export function buildTrainingGroundStructures(
       startY: 0.05 + pb.h,
       endY: 0.05 + pb.h,
       undersideY: 0.05,
+      surface: i % 2 === 0 ? 'wood' : 'concrete',
     });
   }
 
@@ -2158,6 +2196,7 @@ export function buildTrainingGroundStructures(
     startY: 3.3,
     endY: 3.3,
     undersideY: 3.06,
+    surface: 'metal',
   });
 
   const rampSlope = Math.atan2(3.25, 7.0);
@@ -2179,6 +2218,7 @@ export function buildTrainingGroundStructures(
     startY: 3.3,
     endY: 0.05,
     undersideY: -0.2,
+    surface: 'wood',
   });
   trackSector(obsGroup, -51.0, 1.5, 61.0, 30, false, false);
 

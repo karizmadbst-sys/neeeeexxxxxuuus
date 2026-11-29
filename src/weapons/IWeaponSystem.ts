@@ -70,6 +70,28 @@ export interface WeaponModelSpec {
     | 'none';
 }
 
+export type ImpactSurfaceType =
+  | 'concrete'
+  | 'metal'
+  | 'wood'
+  | 'glass'
+  | 'player'
+  | 'gloo'
+  | 'dirt';
+
+export interface WeaponBallisticsSpec {
+  gravityMps2: number;
+  dragCoeff: number;
+  tracerEveryN: number;
+  tracerWidthScale: number;
+  tracerLengthScale: number;
+  tracerColorHex: number;
+  muzzleFlashScale: number;
+  switchTimeSec: number;
+  swayMult: number;
+  recoilPattern: readonly (readonly [number, number])[];
+}
+
 export interface WeaponDefinition {
   id: string;
   name: string;
@@ -96,6 +118,7 @@ export interface WeaponDefinition {
   aimAssistEnabled?: boolean;
   falloff: WeaponFalloffSpec;
   scope?: WeaponScopeSpec;
+  ballistics: WeaponBallisticsSpec;
 }
 
 export interface IWeaponSystem {

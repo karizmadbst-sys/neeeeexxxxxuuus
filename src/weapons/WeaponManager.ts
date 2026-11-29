@@ -13,8 +13,10 @@ import { HitDetection, type DamageableTarget } from './HitDetection';
 import type { IWeaponSystem } from './IWeaponSystem';
 import { Weapon } from './Weapon';
 import { WEAPON_LIST, type WeaponCategory, type WeaponDefinition } from './WeaponData';
+import type { WeaponSkinStyleInput } from './WeaponModelBuilder';
 import { WeaponController } from './WeaponController';
 import { WeaponPickup } from './WeaponPickup';
+import { getWeaponSkinById } from './WeaponSkins';
 
 export interface AmmoSupplyProvider {
   getAmmo: (type: WeaponCategory) => number;
@@ -334,8 +336,12 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
   private currentAimDir = new THREE.Vector3(0, 0, -1);
   private currentIsAiming = false;
   private currentIsFirstPersonScoped = false;
+  private currentIsFirstPersonCamera = false;
   private currentTriggerHeld = false;
   private currentTriggerJustPressed = false;
+  private fpsAnchorResolver?: (outMuzzle: THREE.Vector3, outEject: THREE.Vector3) => boolean;
+  private readonly fpsMuzzleScratch = new THREE.Vector3();
+  private readonly fpsEjectScratch = new THREE.Vector3();
   private onRecoilKickCb?: (yawRad: number, pitchRad: number) => void;
   private onLocalHitConfirmedCb?: (notif: BulletHitNotification) => void;
   private onDummyEliminatedCb?: (
@@ -373,8 +379,8 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
       );
     }
     if (this.collisionWorld.raycastEnvironment) {
-      this.hitDetection.setFastEnvironmentRaycaster((orig, dir, near, far, outPt, outNrm) =>
-        this.collisionWorld.raycastEnvironment!(orig, dir, near, far, outPt, outNrm),
+      this.hitDetection.setFastEnvironmentRaycaster((orig, dir, near, far, outPt, outNrm, options) =>
+        this.collisionWorld.raycastEnvironment!(orig, dir, near, far, outPt, outNrm, options),
       );
     }
 
@@ -388,6 +394,9 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
       this.hitmarkerHeadshot = notif.damageResult.isHeadshot;
       this.audioManager.playHitmarker(notif.damageResult.isHeadshot);
       this.onLocalHitConfirmedCb?.(notif);
+    });
+    this.bulletSystem.setOnSurfaceImpactCallback((ev) => {
+      this.audioManager.playSurfaceImpact(ev.surface, ev.distance, ev.isHeadshot);
     });
   }
 
@@ -548,6 +557,14 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
     }
   }
 
+  getActiveWeaponSkinStyle(): WeaponSkinStyleInput | null {
+    const active = this.getActiveWeapon();
+    if (!active) return null;
+    const skinId = active.getAppliedSkinId() ?? this.equippedWeaponSkins[active.definition.id];
+    if (!skinId) return null;
+    return getWeaponSkinById(skinId) ?? null;
+  }
+
   cancelActiveReload(): void {
     this.controller.cancelReload(this.getActiveWeapon());
     this.controller.cancelPendingBoltAction();
@@ -652,7 +669,8 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
       if (nextActive) {
         this.boundPlayer?.animationController.clearPunchAction();
       }
-      this.weaponSwitchTimer = prevActive && nextActive ? 0.26 : 0.2;
+      const nextSwitchTime = nextActive?.definition.ballistics.switchTimeSec ?? 0.2;
+      this.weaponSwitchTimer = prevActive && nextActive ? nextSwitchTime : Math.min(0.24, nextSwitchTime);
     }
     this.syncPlayerWeaponAttachment(true);
 
@@ -697,6 +715,7 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
     if (this.lobbyDisplayWeapon) {
       if (this.boundPlayer) {
         this.boundPlayer.getSnapshot().weaponId = null;
+        this.boundPlayer.visuals.setWeaponHandlingStats(1.0, 0.2);
         this.boundPlayer.visuals.transitionLoadout(null, [], false, null);
       }
       this.lobbyDisplayWeapon.mesh.removeFromParent();
@@ -748,6 +767,12 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
     const displayMesh = this.lobbyDisplayWeapon ? this.lobbyDisplayWeapon.mesh : null;
     const displayId = this.lobbyDisplayWeapon ? this.lobbyDisplayWeapon.definition.id : null;
     this.boundPlayer.getSnapshot().weaponId = displayId;
+    if (this.lobbyDisplayWeapon) {
+      const b = this.lobbyDisplayWeapon.definition.ballistics;
+      this.boundPlayer.visuals.setWeaponHandlingStats(b.swayMult, b.switchTimeSec);
+    } else {
+      this.boundPlayer.visuals.setWeaponHandlingStats(1.0, 0.2);
+    }
     this.boundPlayer.visuals.transitionLoadout(displayMesh, [], animate, displayId);
   }
 
@@ -940,7 +965,8 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
       this.boundPlayer?.animationController.clearPunchAction();
     }
     if (prevActive !== nextActive) {
-      this.weaponSwitchTimer = prevActive && nextActive ? 0.26 : 0.2;
+      const nextSwitchTime = nextActive?.definition.ballistics.switchTimeSec ?? 0.2;
+      this.weaponSwitchTimer = prevActive && nextActive ? nextSwitchTime : Math.min(0.24, nextSwitchTime);
     }
     this.syncPlayerWeaponAttachment(true);
     this.audioManager.playClick();
@@ -1085,6 +1111,12 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
 
     const activeWeaponId = weapon ? weapon.definition.id : null;
     this.boundPlayer.getSnapshot().weaponId = activeWeaponId;
+    if (weapon) {
+      const b = weapon.definition.ballistics;
+      this.boundPlayer.visuals.setWeaponHandlingStats(b.swayMult, b.switchTimeSec);
+    } else {
+      this.boundPlayer.visuals.setWeaponHandlingStats(1.0, 0.2);
+    }
     this.boundPlayer.visuals.transitionLoadout(weapon ? weapon.mesh : null, backMeshes, animate, activeWeaponId);
   }
 
@@ -1129,11 +1161,18 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
     );
   }
 
+  setFirstPersonAnchorResolver(
+    resolver?: (outMuzzle: THREE.Vector3, outEject: THREE.Vector3) => boolean,
+  ): void {
+    this.fpsAnchorResolver = resolver;
+  }
+
   setFrameCombatInput(params: {
     aimOrigin: THREE.Vector3;
     aimDir: THREE.Vector3;
     isAiming: boolean;
     isFirstPersonScoped?: boolean;
+    isFirstPersonCamera?: boolean;
     triggerHeld: boolean;
     triggerJustPressed: boolean;
     modifiers: Readonly<Partial<AbilityModifiers>>;
@@ -1143,6 +1182,7 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
     this.currentAimDir.copy(params.aimDir);
     this.currentIsAiming = params.isAiming;
     this.currentIsFirstPersonScoped = params.isFirstPersonScoped ?? false;
+    this.currentIsFirstPersonCamera = params.isFirstPersonCamera ?? false;
     this.currentTriggerHeld = params.triggerHeld;
     this.currentTriggerJustPressed = params.triggerJustPressed;
     this.currentModifiers = params.modifiers;
@@ -1151,6 +1191,9 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
 
   triggerFire(): boolean {
     if (!this.boundPlayer || this.isSwitchingWeapon()) return false;
+    const hasFpsAnchors =
+      this.currentIsFirstPersonCamera &&
+      Boolean(this.fpsAnchorResolver?.(this.fpsMuzzleScratch, this.fpsEjectScratch));
     const fired = this.controller.tryFire({
       weapon: this.getActiveWeapon(),
       player: this.boundPlayer,
@@ -1158,6 +1201,9 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
       aimRayDir: this.currentAimDir,
       isAiming: this.currentIsAiming,
       isFirstPersonScoped: this.currentIsFirstPersonScoped,
+      isFirstPersonCamera: this.currentIsFirstPersonCamera,
+      fpsMuzzlePosOverride: hasFpsAnchors ? this.fpsMuzzleScratch : null,
+      fpsEjectPosOverride: hasFpsAnchors ? this.fpsEjectScratch : null,
       triggerHeld: this.currentTriggerHeld,
       triggerJustPressed: this.currentTriggerJustPressed,
       modifiers: this.currentModifiers,

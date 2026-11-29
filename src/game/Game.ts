@@ -43,6 +43,7 @@ import {
   saveR6Customization,
   type R6Customization,
 } from '../player/R6CustomizationData';
+import { FirstPersonViewmodel } from '../player/FirstPersonViewmodel';
 import { Player } from '../player/Player';
 import { PlayerCamera } from '../player/PlayerCamera';
 import { PlayerController } from '../player/PlayerController';
@@ -146,6 +147,7 @@ export class Game implements Subsystem {
   readonly player: Player;
   readonly playerCamera: PlayerCamera;
   readonly playerController: PlayerController;
+  readonly firstPersonViewmodel = new FirstPersonViewmodel();
   readonly uiManager: UIManager;
   readonly gameLoop: GameLoop;
   readonly rankedApi: RankedApiClient;
@@ -320,6 +322,7 @@ export class Game implements Subsystem {
     aimDir: THREE.Vector3;
     isAiming: boolean;
     isFirstPersonScoped: boolean;
+    isFirstPersonCamera: boolean;
     triggerHeld: boolean;
     triggerJustPressed: boolean;
     modifiers: Record<string, number>;
@@ -658,6 +661,15 @@ export class Game implements Subsystem {
       initialSettings.controls.adsSensitivity,
       initialSettings.controls.aimStability,
     );
+    this.playerCamera.setPerspective(initialSettings.controls.cameraPerspective, true);
+    this.playerCamera.setTpsCameraConfig(
+      {
+        distance: initialSettings.controls.tpsDistance,
+        heightOffset: initialSettings.controls.tpsHeightOffset,
+        shoulderSide: initialSettings.controls.tpsShoulderSide,
+      },
+      true,
+    );
     this.playerController = new PlayerController(
       this.player,
       this.playerCamera,
@@ -668,6 +680,7 @@ export class Game implements Subsystem {
       aimDir: this.aimRayDir,
       isAiming: false,
       isFirstPersonScoped: false,
+      isFirstPersonCamera: false,
       triggerHeld: false,
       triggerJustPressed: false,
       modifiers: this.characterManager.abilityManager.getComputedModifiers(),
@@ -693,6 +706,24 @@ export class Game implements Subsystem {
     saveR6Customization(this.r6Customization);
     this.shopManager.setCurrentCustomization(this.r6Customization);
     this.weaponManager.setEquippedWeaponSkins(this.shopManager.getEquippedWeaponSkins());
+    this.weaponManager.setFirstPersonAnchorResolver((outMuzzle, outEject) => {
+      if (
+        !this.playerCamera.isFirstPersonCamera() ||
+        this.arenaCameraMode !== 'PLAYER' ||
+        this.airplaneDropManager.isAirborne() ||
+        !this.player.stats.isAlive ||
+        this.player.isEmoting() ||
+        this.player.movement.isZiplining ||
+        this.player.movement.isVaulting ||
+        this.player.movement.isSitting
+      ) {
+        return false;
+      }
+      return (
+        this.firstPersonViewmodel.getMuzzleWorldPosition(outMuzzle, this.playerCamera.camera) &&
+        this.firstPersonViewmodel.getEjectionWorldPosition(outEject, this.playerCamera.camera)
+      );
+    });
 
     this.uiManager = new UIManager(
       uiRoot,
@@ -1225,6 +1256,28 @@ export class Game implements Subsystem {
           }
         },
         onToggleArenaCameraMode: () => this.toggleArenaCameraMode(),
+        onToggleArenaCameraPerspective: () => this.toggleArenaCameraPerspective(),
+        onSwapArenaTpsShoulder: () => this.swapArenaTpsShoulder(),
+        onSetArenaCameraPerspective: (perspective) => {
+          this.settingsManager.update({ controls: { cameraPerspective: perspective } });
+          this.uiManager.showArenaToast(
+            i18n.t(
+              perspective === 'fps' ? 'toast.cameraPerspectiveFps' : 'toast.cameraPerspectiveTps',
+            ),
+          );
+        },
+        onSetArenaTpsDistance: (distance) => {
+          this.settingsManager.update({ controls: { tpsDistance: distance } });
+        },
+        onSetArenaTpsHeightOffset: (heightOffset) => {
+          this.settingsManager.update({ controls: { tpsHeightOffset: heightOffset } });
+        },
+        onSetArenaTpsShoulderSide: (side) => {
+          this.settingsManager.update({ controls: { tpsShoulderSide: side } });
+          this.uiManager.showArenaToast(
+            i18n.t(side === 'left' ? 'toast.cameraShoulderLeft' : 'toast.cameraShoulderRight'),
+          );
+        },
         onInventoryOpenChange: (open) => {
           if (open) {
             this.playerController.forceExitScope();
@@ -1931,6 +1984,8 @@ export class Game implements Subsystem {
           this.sceneManager.add(this.battleRoyaleManager.root);
           this.sceneManager.add(this.player.visuals.root);
           this.sceneManager.add(this.gameplayCompanion.root);
+          this.firstPersonViewmodel.root.visible = false;
+          this.sceneManager.add(this.firstPersonViewmodel.root);
 
           const initialMapId = this.settingsManager.getSettings().selectedMapId;
           const cfg = MAP_CONFIGS[initialMapId];
@@ -2073,6 +2128,12 @@ export class Game implements Subsystem {
           settings.controls.adsSensitivity,
           settings.controls.aimStability,
         );
+        this.playerCamera.setPerspective(settings.controls.cameraPerspective);
+        this.playerCamera.setTpsCameraConfig({
+          distance: settings.controls.tpsDistance,
+          heightOffset: settings.controls.tpsHeightOffset,
+          shoulderSide: settings.controls.tpsShoulderSide,
+        });
         this.uiManager.onSettingsChange(settings, this.responsiveManager.getMetrics());
         if (settings.controls.glooPlacementMode === 'auto' && this.glooManualPreviewActive) {
           this.cancelManualGlooPreview(false);
@@ -3585,6 +3646,8 @@ export class Game implements Subsystem {
     this.player.rotation.set(0, 0, 0);
     this.player.setLobbyMode(true);
     this.player.setIsAiming(false);
+    this.firstPersonViewmodel.root.visible = false;
+    this.player.visuals.root.visible = true;
     this.inventoryManager.clear();
     this.weaponManager.setEquippedWeaponSkins(this.shopManager.getEquippedWeaponSkins());
     this.weaponManager.enterLobbyMode(this.shopManager.getEquippedLobbyWeaponId());
@@ -3626,6 +3689,14 @@ export class Game implements Subsystem {
     this.player.resetPreviewYaw();
     this.player.setLobbyMode(false);
     this.weaponManager.exitLobbyMode();
+    this.arenaCameraMode = 'PLAYER';
+    this.playerCamera.setPerspective('tps', true);
+    this.firstPersonViewmodel.root.visible = false;
+    this.player.visuals.root.visible = true;
+    if (this.settingsManager.getSettings().controls.cameraPerspective !== 'tps') {
+      this.settingsManager.update({ controls: { cameraPerspective: 'tps' } });
+    }
+    this.uiManager.setArenaCameraModeLabel(this.arenaCameraMode);
     this.gameplayCompanion.setKind(this.r6Customization.petId);
     this.gameplayCompanionSnapped = false;
     this.applyGraphicsQuality(this.settingsManager.getSettings());
@@ -3859,6 +3930,8 @@ export class Game implements Subsystem {
   private toggleArenaCameraMode(): void {
     if (this.arenaCameraMode === 'PLAYER') {
       this.arenaCameraMode = 'ORBIT';
+      this.player.visuals.root.visible = true;
+      this.firstPersonViewmodel.root.visible = false;
       this.inputManager.setPointerLockAllowed(false);
       this.cameraManager.setPreset('arena-orbit');
     } else {
@@ -3873,6 +3946,36 @@ export class Game implements Subsystem {
       }
     }
     this.uiManager.setArenaCameraModeLabel(this.arenaCameraMode);
+  }
+
+  private toggleArenaCameraPerspective(): void {
+    if (this.arenaCameraMode === 'ORBIT') {
+      this.uiManager.showArenaToast(i18n.t('toast.cameraPerspectiveBlockedOrbit'));
+      return;
+    }
+    const cur = this.settingsManager.getSettings().controls.cameraPerspective;
+    const next = cur === 'fps' ? 'tps' : 'fps';
+    this.settingsManager.update({ controls: { cameraPerspective: next } });
+    this.uiManager.showArenaToast(
+      i18n.t(next === 'fps' ? 'toast.cameraPerspectiveFps' : 'toast.cameraPerspectiveTps'),
+    );
+  }
+
+  private swapArenaTpsShoulder(): void {
+    if (this.arenaCameraMode === 'ORBIT') {
+      this.uiManager.showArenaToast(i18n.t('toast.cameraPerspectiveBlockedOrbit'));
+      return;
+    }
+    const controls = this.settingsManager.getSettings().controls;
+    if (controls.cameraPerspective === 'fps') {
+      this.uiManager.showArenaToast(i18n.t('toast.cameraSwapBlockedInFps'));
+      return;
+    }
+    const next = controls.tpsShoulderSide === 'right' ? 'left' : 'right';
+    this.settingsManager.update({ controls: { tpsShoulderSide: next } });
+    this.uiManager.showArenaToast(
+      i18n.t(next === 'left' ? 'toast.cameraShoulderLeft' : 'toast.cameraShoulderRight'),
+    );
   }
 
   private update(delta: number, elapsed: number): void {
@@ -3933,6 +4036,20 @@ export class Game implements Subsystem {
       if (this.inputManager.consumeJustPressed('KeyC')) {
         this.audioManager.playClick();
         this.toggleArenaCameraMode();
+      }
+      const overlayBlocking =
+        this.uiManager.isEmoteWheelOpen() ||
+        this.uiManager.isArenaInventoryOpen() ||
+        this.uiManager.isArenaFullMapOpen() ||
+        this.uiManager.isArenaSettingsOpen() ||
+        this.uiManager.isWeaponReplacePromptOpen();
+      if (!overlayBlocking && this.inputManager.consumeActionJustPressed('togglePerspective')) {
+        this.audioManager.playClick();
+        this.toggleArenaCameraPerspective();
+      }
+      if (!overlayBlocking && this.inputManager.consumeActionJustPressed('swapShoulder')) {
+        this.audioManager.playClick();
+        this.swapArenaTpsShoulder();
       }
       if (this.inputManager.consumeJustPressed('KeyB')) {
         if (this.uiManager.isEmoteWheelOpen()) {
@@ -4005,6 +4122,7 @@ export class Game implements Subsystem {
         if (this.rankedEliminated) {
           this.inputManager.setWeaponScrollSwitchEnabled(false);
           this.player.visuals.root.visible = false;
+          this.firstPersonViewmodel.root.visible = false;
           this.gameplayCompanion.root.visible = false;
           this.gameplayCompanionSnapped = false;
           if (this.inputManager.consumeActionJustPressed('minimap')) {
@@ -4124,6 +4242,7 @@ export class Game implements Subsystem {
         if (this.battleRoyaleManager.isLocalEliminated()) {
           this.inputManager.setWeaponScrollSwitchEnabled(false);
           this.player.visuals.root.visible = false;
+          this.firstPersonViewmodel.root.visible = false;
           this.gameplayCompanion.root.visible = false;
           this.gameplayCompanionSnapped = false;
           if (this.inputManager.consumeActionJustPressed('minimap')) {
@@ -4235,6 +4354,7 @@ export class Game implements Subsystem {
           dropSnap.phase === 'parachute'
         ) {
           this.player.visuals.root.visible = true;
+          this.firstPersonViewmodel.root.visible = false;
           this.player.updateVisuals(delta, elapsed);
           this.gameplayCompanion.root.visible = false;
           this.gameplayCompanionSnapped = false;
@@ -4481,6 +4601,7 @@ export class Game implements Subsystem {
         scopeProfile.canScope &&
         this.playerController.isAiming();
       this.player.setIsAiming(isAimingNow);
+      this.player.setAimPitch(this.playerCamera.getPitch());
       this.playerCamera.setScopeTargetZoom(this.activeScopeZoom);
 
       this.airplaneDropManager.updatePassiveEffects(delta, elapsed);
@@ -4537,6 +4658,7 @@ export class Game implements Subsystem {
       const ci = this.combatInputScratch;
       ci.isAiming = isAimingNow;
       ci.isFirstPersonScoped = isAimingNow && this.playerCamera.isFirstPersonScoped();
+      ci.isFirstPersonCamera = this.playerCamera.isFirstPersonCamera();
       ci.triggerHeld = !blockCombat && !isHealingNow && !blockWeaponForGloo && fireHeldNow;
       ci.triggerJustPressed = !blockCombat && !isHealingNow && !blockWeaponForGloo && fireJustPressed;
       ci.modifiers = this.characterManager.abilityManager.getComputedModifiers();
@@ -4554,6 +4676,16 @@ export class Game implements Subsystem {
       }
       this.wasPlayerEmoting = emotingNow;
       this.updateGameplayCompanion(delta, elapsed, this.airplaneDropManager.getPhase());
+      const activeWeaponForSway = this.weaponManager.getActiveWeapon();
+      const swaySpeedSq =
+        this.player.velocity.x * this.player.velocity.x +
+        this.player.velocity.z * this.player.velocity.z;
+      this.playerCamera.setWeaponSway(
+        activeWeaponForSway?.definition.ballistics.swayMult ?? 1.0,
+        swaySpeedSq > 0.25,
+        this.player.isCrouching,
+        this.player.isProne,
+      );
       this.playerCamera.update(
         delta,
         this.player.position,
@@ -4582,7 +4714,7 @@ export class Game implements Subsystem {
           this.aimRayDir,
           this.player.position,
           eyeHeight,
-          this.playerCamera.isFirstPersonScoped(),
+          this.playerCamera.isFirstPersonViewActive(),
         );
       }
       this.uiManager.setArenaCrosshairEnemyTargeted(enemyInCrosshair);
@@ -4691,7 +4823,7 @@ export class Game implements Subsystem {
       this.uiManager.setArenaUnarmedState(invSnap.activeWeaponSlotIndex === -1, hasStoredWeapons);
       const scopeBlend = this.playerCamera.getScopeBlend();
       const activeWeapon = this.weaponManager.getActiveWeapon();
-      if (scopeBlend > 0.34) {
+      if (scopeBlend > 0.25) {
         this.rangefinderAccum += delta;
         if (this.rangefinderAccum >= 0.08) {
           this.rangefinderAccum = 0;
@@ -4724,6 +4856,40 @@ export class Game implements Subsystem {
       this.uiManager.syncArenaWeapon(delta, weaponSnap);
       this.uiManager.syncArenaInventoryAndPickup(delta, invSnap, pickupPrompt, worldPrompt);
 
+      const selectedChar = this.characterManager.getSelectedCharacter();
+      this.firstPersonViewmodel.syncAppearance(
+        this.r6Customization,
+        selectedChar.model.primaryColorHex,
+      );
+      this.firstPersonViewmodel.update({
+        delta,
+        elapsed,
+        camera: this.playerCamera.camera,
+        fpsBlend: this.playerCamera.getFpsBlend(),
+        scopeBlend,
+        isScopedOpticOverlay: scopeProfile.canScope && scopeBlend > 0.24,
+        isAiming: isAimingNow,
+        isSprinting: this.player.isSprinting,
+        isCrouching: this.player.isCrouching,
+        isProne: this.player.isProne,
+        isGrounded: this.player.movement.isGrounded,
+        isAlive: this.player.stats.isAlive,
+        isEmoting: this.player.isEmoting(),
+        isHealing: isHealingNow,
+        isZiplining: this.player.movement.isZiplining,
+        isVaulting: this.player.movement.isVaulting,
+        isSitting: this.player.movement.isSitting,
+        isOrbitCamera: false,
+        isAirborne: this.airplaneDropManager.isAirborne(),
+        isReloading: weaponSnap.isReloading,
+        reloadProgress: weaponSnap.reloadProgress,
+        isSwitchingWeapon: switchingWeapon,
+        snapshot,
+        weaponDef: activeWeapon?.definition ?? null,
+        weaponSkin: this.weaponManager.getActiveWeaponSkinStyle(),
+        world: this.mapManager,
+      });
+
       if (this.mapManager.root.visible) {
         this.mapManager.updateVisibilityAndLOD(
           this.playerCamera.camera,
@@ -4734,6 +4900,7 @@ export class Game implements Subsystem {
       this.updateArenaCombatSystems(delta, this.playerCamera.camera, true);
       this.rendererManager.render(this.sceneManager.scene, this.playerCamera.camera);
     } else {
+      this.firstPersonViewmodel.root.visible = false;
       this.inputManager.setWeaponScrollSwitchEnabled(false);
       this.inputManager.consumeLookDelta(this.menuLookDelta);
       if (screen === 'characters' || screen === 'main-menu' || screen === 'pets') {
@@ -5226,10 +5393,9 @@ export class Game implements Subsystem {
     equippedOpticLabel: string | null;
   } {
     const weapon = this.weaponManager.getActiveWeapon();
-    const spec = weapon?.definition.scope;
 
-    // Close-range weapons, assault rifles without dedicated optics, and empty hands cannot scope.
-    if (!weapon || !spec) {
+    // Unarmed hands and melee weapons do not use firearm optics; all firearms (current & future) support clean scoped ADS.
+    if (!weapon || weapon.definition.type === 'MELEE') {
       this.activeScopeZoom = 1.0;
       this.lastScopeConfigKey = 'no-scope';
       if (this.lastScopeProfileCacheKey !== 'no-scope') {
@@ -5243,6 +5409,16 @@ export class Game implements Subsystem {
       }
       return this.cachedScopeProfile;
     }
+
+    const spec = weapon.definition.scope ?? (
+      weapon.definition.type === 'SNIPER'
+        ? { defaultZoom: 4, zoomLevels: [4, 6, 8], maxSupportedScope: 8, reticleStyle: 'sniper' as const }
+        : weapon.definition.type === 'SHOTGUN'
+          ? { defaultZoom: 1.35, zoomLevels: [1.35], maxSupportedScope: 2, reticleStyle: 'reflex' as const }
+          : weapon.definition.type === 'PISTOL'
+            ? { defaultZoom: 1.45, zoomLevels: [1.45], maxSupportedScope: 2, reticleStyle: 'reflex' as const }
+            : { defaultZoom: 1.8, zoomLevels: [1.8], maxSupportedScope: 4, reticleStyle: 'tactical' as const }
+    );
 
     const equippedOptic = this.inventoryManager.getEquippedScopeLevel();
     const clampedOptic =
@@ -6798,6 +6974,7 @@ export class Game implements Subsystem {
       isCrouching: this.player.isCrouching,
       isSprinting: this.player.isSprinting,
       isGrounded: this.player.movement.isGrounded,
+      isAiming: this.playerController.isAiming(),
       activeWeaponId: activeWeapon ? activeWeapon.definition.id : null,
       armorTier: (invSnap.armorSlot?.definition.armorLevel ?? 0) as 0 | 1 | 2 | 3,
       helmetTier: (invSnap.helmetSlot?.definition.helmetLevel ?? 0) as 0 | 1 | 2 | 3,
@@ -7119,6 +7296,7 @@ export class Game implements Subsystem {
     this.uiManager.dispose();
     this.playerController.dispose();
     this.playerCamera.dispose();
+    this.firstPersonViewmodel.dispose();
     this.player.dispose();
     this.airplaneDropManager.dispose();
     this.safeZoneManager.dispose();

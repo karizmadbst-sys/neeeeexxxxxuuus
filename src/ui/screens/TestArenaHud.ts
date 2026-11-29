@@ -1,9 +1,11 @@
 import type {
   AppLanguage,
+  CameraPerspective,
   DeviceProfile,
   GameSettings,
   GlooWallPlacementMode,
   QualityPreset,
+  TpsShoulderSide,
   ViewportMetrics,
 } from '../../core/Types';
 import { i18n } from '../../i18n/I18nManager';
@@ -39,6 +41,7 @@ import {
   getArmorSvg,
   getAudioToggleSvg,
   getBackpackSvg,
+  getCameraPerspectiveSvg,
   getClockTimerSvg,
   getEditHudSvg,
   getElimSkullSvg,
@@ -51,6 +54,7 @@ import {
   getMapGlobeSvg,
   getPunchSvg,
   getSettingsCogSvg,
+  getShoulderSwapSvg,
   getWeaponSvg,
   getZoneWarningTriangleSvg,
 } from '../icons/GameIcons';
@@ -63,6 +67,12 @@ import { getAvatarSvg } from '../icons/AvatarBannerSvg';
 export interface TestArenaHudCallbacks {
   onExitToMenu: () => void;
   onToggleCameraMode: () => void;
+  onToggleCameraPerspective?: () => void;
+  onSwapTpsShoulder?: () => void;
+  onSetCameraPerspective?: (perspective: CameraPerspective) => void;
+  onSetTpsDistance?: (distance: number) => void;
+  onSetTpsHeightOffset?: (heightOffset: number) => void;
+  onSetTpsShoulderSide?: (side: TpsShoulderSide) => void;
   onCycleMap: () => void;
   onNewMatch: () => void;
   onOpenLayoutEditor: () => void;
@@ -154,6 +164,11 @@ export class TestArenaHud {
   private readonly editHudBtn: HTMLButtonElement;
   private readonly fullMapBtn: HTMLButtonElement;
   private readonly emoteWheelBtn: HTMLButtonElement;
+  private readonly perspectiveBtn: HTMLButtonElement;
+  private readonly perspectiveIconEl: HTMLElement;
+  private readonly perspectiveBadgeEl: HTMLElement;
+  private readonly shoulderBtn: HTMLButtonElement;
+  private readonly shoulderIconEl: HTMLElement;
   private readonly killFeedEl: HTMLElement;
   private readonly squadHudListEl: HTMLElement;
 
@@ -242,7 +257,6 @@ export class TestArenaHud {
   private readonly crosshairContainerEl: HTMLElement;
   private readonly crosshairReticleEl: HTMLElement;
   private readonly crosshairCenterSvgEl: SVGSVGElement;
-  private readonly crosshairRingEl: SVGCircleElement;
   private readonly crosshairDotEl: SVGCircleElement;
   private readonly hitmarkerEl: HTMLElement;
   private readonly actionToastEl: HTMLElement;
@@ -274,6 +288,16 @@ export class TestArenaHud {
   private readonly settingsGraphicsLabelEl: HTMLElement;
   private readonly settingsMuteBtn: HTMLButtonElement;
   private readonly settingsCamBtn: HTMLButtonElement;
+  private readonly settingsPerspectiveLabelEl: HTMLElement;
+  private readonly perspectiveModeButtons: Record<CameraPerspective, HTMLButtonElement>;
+  private readonly settingsShoulderLabelEl: HTMLElement;
+  private readonly shoulderSideButtons: Record<TpsShoulderSide, HTMLButtonElement>;
+  private readonly settingsTpsDistLabelEl: HTMLElement;
+  private readonly settingsTpsDistValEl: HTMLElement;
+  private readonly settingsTpsDistSlider: HTMLInputElement;
+  private readonly settingsTpsHeightLabelEl: HTMLElement;
+  private readonly settingsTpsHeightValEl: HTMLElement;
+  private readonly settingsTpsHeightSlider: HTMLInputElement;
   private readonly settingsPracticeActionsEl: HTMLElement;
   private readonly settingsCycleMapBtn: HTMLButtonElement;
   private readonly settingsNewMatchBtn: HTMLButtonElement;
@@ -493,6 +517,27 @@ export class TestArenaHud {
               class="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-950/68 border border-white/25 hover:border-orange-400/80 text-orange-300 hover:text-white flex items-center justify-center transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.5)]"
             >
               <span class="w-3.5 h-3.5 sm:w-4 sm:h-4 flex items-center justify-center">${getEmoteWheelTriggerSvg()}</span>
+            </button>
+
+            <button
+              type="button"
+              data-action="toggle-perspective"
+              aria-label="${i18n.t('hud.aria.togglePerspective')}"
+              title="${i18n.t('hud.title.togglePerspective', { key: i18n.translateBindingCode(this.controlSettings.getBinding('togglePerspective')) })}"
+              class="relative w-9 h-9 sm:w-8 sm:h-8 touch-manipulation select-none rounded-full bg-slate-950/80 border border-amber-400/55 hover:border-amber-300 text-amber-300 hover:text-white flex items-center justify-center transition-colors shadow-[0_2px_8px_rgba(0,0,0,0.55)]"
+            >
+              <span data-role="perspective-icon" class="w-4 h-4 flex items-center justify-center">${getCameraPerspectiveSvg(initialSettings.controls.cameraPerspective)}</span>
+              <span data-role="perspective-badge" class="absolute -bottom-1 px-1 rounded-[3px] bg-slate-950 border border-amber-400/65 text-[8px] sm:text-[7px] font-black tracking-wider leading-[1.15] text-amber-200 uppercase">${i18n.t(`hud.camPerspective.${initialSettings.controls.cameraPerspective}`)}</span>
+            </button>
+
+            <button
+              type="button"
+              data-action="swap-shoulder"
+              aria-label="${i18n.t('hud.aria.swapShoulder')}"
+              title="${i18n.t('hud.title.swapShoulder', { key: i18n.translateBindingCode(this.controlSettings.getBinding('swapShoulder')) })}"
+              class="w-8 h-8 touch-manipulation select-none rounded-full bg-slate-950/75 border border-white/30 hover:border-sky-400/80 text-sky-300 hover:text-white flex items-center justify-center transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.5)]"
+            >
+              <span data-role="shoulder-icon" class="w-4 h-4 flex items-center justify-center">${getShoulderSwapSvg(initialSettings.controls.tpsShoulderSide)}</span>
             </button>
           </div>
         </div>
@@ -724,7 +769,7 @@ export class TestArenaHud {
 
       <!-- Fixed Screen-Center Crosshair & Hitmarker -->
       <div data-role="crosshair" class="pointer-events-none fixed inset-0 z-20 flex items-center justify-center">
-        <div data-role="crosshair-reticle" class="relative w-12 h-12 flex items-center justify-center transition-opacity duration-75">
+        <div data-role="crosshair-reticle" class="relative w-6 h-6 flex items-center justify-center transition-opacity duration-75">
           <svg
             data-role="crosshair-center-svg"
             viewBox="0 0 24 24"
@@ -732,10 +777,8 @@ export class TestArenaHud {
             style="filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9))"
             aria-hidden="true"
           >
-            <circle cx="12" cy="12" r="7.2" fill="none" stroke="rgba(0,0,0,0.55)" stroke-width="2.5" />
-            <circle data-role="crosshair-ring" cx="12" cy="12" r="7.2" fill="none" stroke="#ffffff" stroke-width="1.45" />
-            <circle cx="12" cy="12" r="2.25" fill="rgba(0,0,0,0.55)" />
-            <circle data-role="crosshair-dot" cx="12" cy="12" r="1.6" fill="#ffffff" />
+            <circle cx="12" cy="12" r="2.6" fill="rgba(0,0,0,0.68)" />
+            <circle data-role="crosshair-dot" cx="12" cy="12" r="1.75" fill="#ffffff" />
           </svg>
         </div>
         <div data-role="hitmarker" class="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-75">
@@ -959,6 +1002,40 @@ export class TestArenaHud {
             </div>
           </div>
 
+          <div class="flex flex-col gap-2 bg-slate-950/65 p-2.5 rounded border border-amber-400/25">
+            <div class="flex flex-col gap-1">
+              <span data-role="settings-perspective-label" class="text-[10px] font-extrabold tracking-widest uppercase text-amber-400">${i18n.t('settings.section.cameraPerspective')}</span>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" data-match-perspective="tps" class="py-2 rounded text-[11px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-200 min-h-[36px]">${i18n.t('settings.camera.tpsTitle')}</button>
+                <button type="button" data-match-perspective="fps" class="py-2 rounded text-[11px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-200 min-h-[36px]">${i18n.t('settings.camera.fpsTitle')}</button>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <span data-role="settings-shoulder-label" class="text-[10px] font-bold tracking-wider uppercase text-slate-300">${i18n.t('settings.camera.tpsShoulder')}</span>
+              <div class="grid grid-cols-2 gap-1.5 w-36">
+                <button type="button" data-match-shoulder="left" class="py-1.5 rounded text-[10px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-200">${i18n.t('settings.camera.shoulderLeft')}</button>
+                <button type="button" data-match-shoulder="right" class="py-1.5 rounded text-[10px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-200">${i18n.t('settings.camera.shoulderRight')}</button>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <div class="flex items-center justify-between text-[10px]">
+                <span data-role="settings-tps-dist-label" class="font-bold uppercase tracking-wider text-slate-300">${i18n.t('settings.camera.tpsDistance')}</span>
+                <span data-role="settings-tps-dist-val" dir="ltr" class="font-black tabular-nums text-amber-300">${initialSettings.controls.tpsDistance.toFixed(2)}m</span>
+              </div>
+              <input type="range" min="240" max="600" step="5" value="${Math.round(initialSettings.controls.tpsDistance * 100)}" data-match-slider="tpsDistance" class="w-full accent-amber-400" />
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <div class="flex items-center justify-between text-[10px]">
+                <span data-role="settings-tps-height-label" class="font-bold uppercase tracking-wider text-slate-300">${i18n.t('settings.camera.tpsHeight')}</span>
+                <span data-role="settings-tps-height-val" dir="ltr" class="font-black tabular-nums text-sky-300">${initialSettings.controls.tpsHeightOffset >= 0.005 ? '+' : ''}${initialSettings.controls.tpsHeightOffset.toFixed(2)}m</span>
+              </div>
+              <input type="range" min="-25" max="45" step="1" value="${Math.round(initialSettings.controls.tpsHeightOffset * 100)}" data-match-slider="tpsHeightOffset" class="w-full accent-sky-400" />
+            </div>
+          </div>
+
           <div class="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -1021,6 +1098,11 @@ export class TestArenaHud {
     this.editHudBtn = this.element.querySelector('[data-action="open-layout-editor"]')!;
     this.fullMapBtn = this.element.querySelector('[data-action="open-full-map"]')!;
     this.emoteWheelBtn = this.element.querySelector('[data-action="open-emote-wheel"]')!;
+    this.perspectiveBtn = this.element.querySelector('[data-action="toggle-perspective"]')!;
+    this.perspectiveIconEl = this.element.querySelector('[data-role="perspective-icon"]')!;
+    this.perspectiveBadgeEl = this.element.querySelector('[data-role="perspective-badge"]')!;
+    this.shoulderBtn = this.element.querySelector('[data-action="swap-shoulder"]')!;
+    this.shoulderIconEl = this.element.querySelector('[data-role="shoulder-icon"]')!;
     this.killFeedEl = this.element.querySelector('[data-role="kill-feed"]')!;
     this.squadHudListEl = this.element.querySelector('[data-role="squad-hud-list"]')!;
 
@@ -1114,7 +1196,6 @@ export class TestArenaHud {
     this.crosshairContainerEl = this.element.querySelector('[data-role="crosshair"]')!;
     this.crosshairReticleEl = this.element.querySelector('[data-role="crosshair-reticle"]')!;
     this.crosshairCenterSvgEl = this.element.querySelector('[data-role="crosshair-center-svg"]')!;
-    this.crosshairRingEl = this.element.querySelector('[data-role="crosshair-ring"]')!;
     this.crosshairDotEl = this.element.querySelector('[data-role="crosshair-dot"]')!;
     this.hitmarkerEl = this.element.querySelector('[data-role="hitmarker"]')!;
     this.reloadWrapEl = this.element.querySelector('[data-role="reload-wrap"]')!;
@@ -1139,6 +1220,22 @@ export class TestArenaHud {
     this.settingsGraphicsLabelEl = this.matchSettingsModalEl.querySelector('[data-role="settings-graphics-label"]')!;
     this.settingsMuteBtn = this.element.querySelector('[data-action="settings-mute"]')!;
     this.settingsCamBtn = this.element.querySelector('[data-action="settings-camera"]')!;
+    this.settingsPerspectiveLabelEl = this.matchSettingsModalEl.querySelector('[data-role="settings-perspective-label"]')!;
+    this.perspectiveModeButtons = {
+      tps: this.matchSettingsModalEl.querySelector('[data-match-perspective="tps"]')!,
+      fps: this.matchSettingsModalEl.querySelector('[data-match-perspective="fps"]')!,
+    };
+    this.settingsShoulderLabelEl = this.matchSettingsModalEl.querySelector('[data-role="settings-shoulder-label"]')!;
+    this.shoulderSideButtons = {
+      left: this.matchSettingsModalEl.querySelector('[data-match-shoulder="left"]')!,
+      right: this.matchSettingsModalEl.querySelector('[data-match-shoulder="right"]')!,
+    };
+    this.settingsTpsDistLabelEl = this.matchSettingsModalEl.querySelector('[data-role="settings-tps-dist-label"]')!;
+    this.settingsTpsDistValEl = this.matchSettingsModalEl.querySelector('[data-role="settings-tps-dist-val"]')!;
+    this.settingsTpsDistSlider = this.matchSettingsModalEl.querySelector('[data-match-slider="tpsDistance"]')!;
+    this.settingsTpsHeightLabelEl = this.matchSettingsModalEl.querySelector('[data-role="settings-tps-height-label"]')!;
+    this.settingsTpsHeightValEl = this.matchSettingsModalEl.querySelector('[data-role="settings-tps-height-val"]')!;
+    this.settingsTpsHeightSlider = this.matchSettingsModalEl.querySelector('[data-match-slider="tpsHeightOffset"]')!;
     this.settingsPracticeActionsEl = this.matchSettingsModalEl.querySelector('[data-role="settings-practice-actions"]')!;
     this.settingsCycleMapBtn = this.matchSettingsModalEl.querySelector('[data-action="settings-cycle-map"]')!;
     this.settingsNewMatchBtn = this.matchSettingsModalEl.querySelector('[data-action="settings-new-match"]')!;
@@ -1258,6 +1355,20 @@ export class TestArenaHud {
     this.emoteWheelBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       this.callbacks.onOpenEmoteWheel?.();
+    });
+
+    this.perspectiveBtn.addEventListener('pointerdown', stopDown);
+    this.perspectiveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onToggleCameraPerspective?.();
+      this.callbacks.onHudOptionSelected?.();
+    });
+
+    this.shoulderBtn.addEventListener('pointerdown', stopDown);
+    this.shoulderBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onSwapTpsShoulder?.();
+      this.callbacks.onHudOptionSelected?.();
     });
 
     this.settingsGearBtn.addEventListener('pointerdown', stopDown);
@@ -1449,6 +1560,31 @@ export class TestArenaHud {
       this.glooModeButtons[mode].addEventListener('click', () => {
         this.callbacks.onSetGlooPlacementMode?.(mode);
       });
+    });
+
+    (['tps', 'fps'] as const).forEach((mode) => {
+      this.perspectiveModeButtons[mode].addEventListener('click', () => {
+        this.callbacks.onSetCameraPerspective?.(mode);
+      });
+    });
+
+    (['left', 'right'] as const).forEach((side) => {
+      this.shoulderSideButtons[side].addEventListener('click', () => {
+        this.callbacks.onSetTpsShoulderSide?.(side);
+      });
+    });
+
+    this.settingsTpsDistSlider.addEventListener('input', () => {
+      const meters = clamp(Number(this.settingsTpsDistSlider.value) / 100, 2.4, 6.0);
+      this.settingsTpsDistValEl.textContent = `${meters.toFixed(2)}m`;
+      this.callbacks.onSetTpsDistance?.(meters);
+    });
+
+    this.settingsTpsHeightSlider.addEventListener('input', () => {
+      const meters = clamp(Number(this.settingsTpsHeightSlider.value) / 100, -0.25, 0.45);
+      const sign = meters >= 0.005 ? '+' : '';
+      this.settingsTpsHeightValEl.textContent = `${sign}${meters.toFixed(2)}m`;
+      this.callbacks.onSetTpsHeightOffset?.(meters);
     });
 
     this.settingsMuteBtn.addEventListener('click', () => {
@@ -2371,6 +2507,20 @@ export class TestArenaHud {
     this.settingsCamBtn.textContent = i18n.t('hud.settings.camLabel', {
       mode: i18n.t(`hud.camMode.${mode}`),
     });
+    this.syncCameraHudControls(this.currentSettings);
+  }
+
+  private syncCameraHudControls(settings: GameSettings): void {
+    const perspective = settings.controls.cameraPerspective;
+    const shoulder = settings.controls.tpsShoulderSide;
+    const isOrbit = this.currentCameraModeLabel === 'ORBIT';
+    this.perspectiveIconEl.innerHTML = getCameraPerspectiveSvg(perspective);
+    this.perspectiveBadgeEl.textContent = i18n.t(`hud.camPerspective.${perspective}`);
+    this.perspectiveBtn.style.opacity = isOrbit ? '0.45' : '1';
+
+    this.shoulderIconEl.innerHTML = getShoulderSwapSvg(shoulder);
+    const hideShoulder = perspective === 'fps' || isOrbit;
+    this.shoulderBtn.classList.toggle('hidden', hideShoulder);
   }
 
   setAiming(aiming: boolean): void {
@@ -2425,7 +2575,7 @@ export class TestArenaHud {
       return;
     }
     this.scopeOverlay.sync(state);
-    const nextOp = state.scopeBlend > 0.36 ? '0' : '1';
+    const nextOp = state.scopeBlend > 0.25 ? '0' : '1';
     if (this.lastReticleOpacity !== nextOp) {
       this.lastReticleOpacity = nextOp;
       this.crosshairReticleEl.style.opacity = nextOp;
@@ -2436,7 +2586,6 @@ export class TestArenaHud {
     if (this.lastCrosshairEnemyTargeted === targeted) return;
     this.lastCrosshairEnemyTargeted = targeted;
     const color = targeted ? '#ef4444' : '#ffffff';
-    this.crosshairRingEl.setAttribute('stroke', color);
     this.crosshairDotEl.setAttribute('fill', color);
     this.crosshairCenterSvgEl.style.filter = targeted
       ? 'drop-shadow(0 0 3px rgba(239, 68, 68, 0.72))'
@@ -3310,6 +3459,27 @@ export class TestArenaHud {
         : 'py-2 rounded text-[11px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-300 hover:text-white min-h-[38px]';
     });
 
+    (['tps', 'fps'] as const).forEach((mode) => {
+      const active = settings.controls.cameraPerspective === mode;
+      this.perspectiveModeButtons[mode].className = active
+        ? 'py-2 rounded text-[11px] font-black uppercase tracking-wider border border-amber-400 bg-amber-500/20 text-amber-200 min-h-[36px]'
+        : 'py-2 rounded text-[11px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-300 hover:text-white min-h-[36px]';
+    });
+
+    (['left', 'right'] as const).forEach((side) => {
+      const active = settings.controls.tpsShoulderSide === side;
+      this.shoulderSideButtons[side].className = active
+        ? 'py-1.5 rounded text-[10px] font-black uppercase tracking-wider border border-sky-400 bg-sky-500/20 text-sky-200'
+        : 'py-1.5 rounded text-[10px] font-black uppercase tracking-wider border border-slate-700 bg-slate-900/90 text-slate-300 hover:text-white';
+    });
+
+    this.settingsTpsDistSlider.value = String(Math.round(settings.controls.tpsDistance * 100));
+    this.settingsTpsDistValEl.textContent = `${settings.controls.tpsDistance.toFixed(2)}m`;
+    this.settingsTpsHeightSlider.value = String(Math.round(settings.controls.tpsHeightOffset * 100));
+    const hSign = settings.controls.tpsHeightOffset >= 0.005 ? '+' : '';
+    this.settingsTpsHeightValEl.textContent = `${hSign}${settings.controls.tpsHeightOffset.toFixed(2)}m`;
+    this.syncCameraHudControls(settings);
+
     const isMobileOrTablet = this.deviceProfile.isMobile || this.deviceProfile.isTablet;
     const showTouch =
       settings.controls.touchControlsEnabled === 'always' ||
@@ -3341,6 +3511,14 @@ export class TestArenaHud {
     this.fullMapBtn.title = i18n.t('hud.aria.fullMap');
     this.emoteWheelBtn.setAttribute('aria-label', i18n.t('hud.aria.emotes'));
     this.emoteWheelBtn.title = i18n.t('hud.aria.emotes');
+    this.perspectiveBtn.setAttribute('aria-label', i18n.t('hud.aria.togglePerspective'));
+    this.perspectiveBtn.title = i18n.t('hud.title.togglePerspective', {
+      key: i18n.translateBindingCode(this.controlSettings.getBinding('togglePerspective')),
+    });
+    this.shoulderBtn.setAttribute('aria-label', i18n.t('hud.aria.swapShoulder'));
+    this.shoulderBtn.title = i18n.t('hud.title.swapShoulder', {
+      key: i18n.translateBindingCode(this.controlSettings.getBinding('swapShoulder')),
+    });
     this.settingsGearBtn.setAttribute('aria-label', i18n.t('hud.aria.settingsMenu'));
     this.settingsGearBtn.title = i18n.t('hud.aria.settingsMenu');
     this.compassSafePipEl.title = i18n.t('hud.title.safeZoneDir');
@@ -3376,6 +3554,14 @@ export class TestArenaHud {
     this.settingsGlooLabelEl.textContent = i18n.t('settings.section.glooWall');
     this.glooModeButtons.auto.textContent = i18n.t('settings.glooWall.modeAuto');
     this.glooModeButtons.manual.textContent = i18n.t('settings.glooWall.modeManual');
+    this.settingsPerspectiveLabelEl.textContent = i18n.t('settings.section.cameraPerspective');
+    this.perspectiveModeButtons.tps.textContent = i18n.t('settings.camera.tpsTitle');
+    this.perspectiveModeButtons.fps.textContent = i18n.t('settings.camera.fpsTitle');
+    this.settingsShoulderLabelEl.textContent = i18n.t('settings.camera.tpsShoulder');
+    this.shoulderSideButtons.left.textContent = i18n.t('settings.camera.shoulderLeft');
+    this.shoulderSideButtons.right.textContent = i18n.t('settings.camera.shoulderRight');
+    this.settingsTpsDistLabelEl.textContent = i18n.t('settings.camera.tpsDistance');
+    this.settingsTpsHeightLabelEl.textContent = i18n.t('settings.camera.tpsHeight');
     this.settingsCycleMapBtn.textContent = i18n.t('hud.settings.switchMapBtn');
     this.settingsNewMatchBtn.textContent = i18n.t('hud.settings.newMatchBtn');
     this.settingsHudEditorBtn.textContent = i18n.t('hud.settings.hudLayoutBtn');

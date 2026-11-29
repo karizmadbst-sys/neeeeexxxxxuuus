@@ -25,7 +25,15 @@ import {
   WEAPON_SOCKET_BASE_ROT_X,
   type WeaponStanceKind,
 } from '../weapons/WeaponGripProfiles';
-import { computeWristPosFromPalmTarget, solveTwoBoneArmIK } from './ArmIKSolver';
+import {
+  computeWristPosFromPalmTarget,
+  solveTwoBoneArmIK,
+  type TwoBoneArmBones,
+} from './ArmIKSolver';
+import {
+  buildGlbHumanoidRig,
+  type GlbHumanoidRigData,
+} from './GlbHumanoidRig';
 import type { PlayerAnimationState, PlayerStateSnapshot } from './IPlayerController';
 import { solveGroundedLegIK } from './LegIKSolver';
 import {
@@ -322,6 +330,30 @@ export class PlayerVisuals implements Subsystem {
   private readonly triggerShoulderRestQuat = new THREE.Quaternion();
   private readonly supportShoulderRestQuat = new THREE.Quaternion();
   private readonly neckRestQuat = new THREE.Quaternion();
+  private r6BonesSnapshot: {
+    hipsBone: THREE.Bone | null;
+    spineBone: THREE.Bone | null;
+    chestBone: THREE.Bone | null;
+    neckBone: THREE.Bone | null;
+    headBone: THREE.Bone | null;
+    leftThighBone: THREE.Bone | null;
+    leftShinBone: THREE.Bone | null;
+    leftFootBone: THREE.Bone | null;
+    rightThighBone: THREE.Bone | null;
+    rightShinBone: THREE.Bone | null;
+    rightFootBone: THREE.Bone | null;
+    triggerShoulderBone: THREE.Bone | null;
+    triggerUpperArmBone: THREE.Bone | null;
+    triggerForearmBone: THREE.Bone | null;
+    triggerHandBone: THREE.Bone | null;
+    supportShoulderBone: THREE.Bone | null;
+    supportUpperArmBone: THREE.Bone | null;
+    supportForearmBone: THREE.Bone | null;
+    supportHandBone: THREE.Bone | null;
+    triggerShoulderRestQuat: THREE.Quaternion;
+    supportShoulderRestQuat: THREE.Quaternion;
+    neckRestQuat: THREE.Quaternion;
+  } | null = null;
 
   private shadowCastingEnabled = true;
   private customization: R6Customization;
@@ -336,9 +368,11 @@ export class PlayerVisuals implements Subsystem {
   private glbBodyKey = '';
   private glbBodyLoadSeq = 0;
   private glbBodyInstance: InstantiatedGlbModel | null = null;
+  private glbRigData: GlbHumanoidRigData | null = null;
   private glbBodyMixer: THREE.AnimationMixer | null = null;
-  private glbBodyActions = new Map<string, THREE.AnimationAction>();
+  private glbBodyActions = new Map<PlayerAnimationState, THREE.AnimationAction>();
   private glbBodyActiveAction: THREE.AnimationAction | null = null;
+  private glbBodyActiveAnimState: PlayerAnimationState | null = null;
   private glbOverlaySeq = 0;
   private readonly glbOverlayInstances = new Map<
     'backpack' | 'helmet' | 'armor' | 'accessory',
@@ -411,8 +445,14 @@ export class PlayerVisuals implements Subsystem {
   private glooUnequipTimer = 0;
   private glooUnequipDuration = 0.18;
   private glooLastAccentHex = '#38bdf8';
+  private weaponSwayMult = 1.0;
+  private weaponSwitchTimeSec = 0.28;
+  private smoothedAimPitch = 0;
   private readonly weaponSocketBasePos = new THREE.Vector3(0, -0.052, 0.072);
   private readonly weaponSocketBaseEuler = new THREE.Euler(WEAPON_SOCKET_BASE_ROT_X, 0, -0.06, 'YXZ');
+  private readonly weaponSocketBaseQuat = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(WEAPON_SOCKET_BASE_ROT_X, 0, -0.06, 'YXZ'),
+  );
 
   // Preallocated IK scratch vectors/quaternions/matrices
   private readonly ikChestPos = new THREE.Vector3();
@@ -439,6 +479,7 @@ export class PlayerVisuals implements Subsystem {
   private readonly ikTempVec = new THREE.Vector3();
   private readonly ikTempVec2 = new THREE.Vector3();
   private readonly ikTempQuat = new THREE.Quaternion();
+  private readonly ikDeltaScratchQuat = new THREE.Quaternion();
   private readonly ikTempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor(assetManager: AssetManager) {
@@ -535,10 +576,18 @@ export class PlayerVisuals implements Subsystem {
   private clearGlbBody(): void {
     if (this.glbBodyMixer) {
       this.glbBodyMixer.stopAllAction();
+      this.glbBodyMixer.uncacheRoot(this.glbBodyMixer.getRoot());
       this.glbBodyMixer = null;
     }
     this.glbBodyActions.clear();
     this.glbBodyActiveAction = null;
+    this.glbBodyActiveAnimState = null;
+    this.activeOverlayAction = null;
+    this.activeOverlayState = null;
+    this.outgoingNonLocoAction = null;
+    this.outgoingNonLocoWeight = 0;
+    this.glbRigData = null;
+
     if (this.glbBodyInstance) {
       this.glbBodyGroup.remove(this.glbBodyInstance.root);
       this.glbBodyInstance.dispose();
@@ -547,13 +596,61 @@ export class PlayerVisuals implements Subsystem {
     this.glbBodyGroup.removeFromParent();
     this.glbBodyGroup.position.set(0, 0, 0);
     this.glbBodyGroup.rotation.set(0, 0, 0);
+
+    // Restore R6 bone references & overlay scales cleanly
+    if (this.r6BonesSnapshot) {
+      const snap = this.r6BonesSnapshot;
+      this.hipsBone = snap.hipsBone;
+      this.spineBone = snap.spineBone;
+      this.chestBone = snap.chestBone;
+      this.neckBone = snap.neckBone;
+      this.headBone = snap.headBone;
+      this.leftThighBone = snap.leftThighBone;
+      this.leftShinBone = snap.leftShinBone;
+      this.leftFootBone = snap.leftFootBone;
+      this.rightThighBone = snap.rightThighBone;
+      this.rightShinBone = snap.rightShinBone;
+      this.rightFootBone = snap.rightFootBone;
+      this.triggerShoulderBone = snap.triggerShoulderBone;
+      this.triggerUpperArmBone = snap.triggerUpperArmBone;
+      this.triggerForearmBone = snap.triggerForearmBone;
+      this.triggerHandBone = snap.triggerHandBone;
+      this.supportShoulderBone = snap.supportShoulderBone;
+      this.supportUpperArmBone = snap.supportUpperArmBone;
+      this.supportForearmBone = snap.supportForearmBone;
+      this.supportHandBone = snap.supportHandBone;
+      this.triggerShoulderRestQuat.copy(snap.triggerShoulderRestQuat);
+      this.supportShoulderRestQuat.copy(snap.supportShoulderRestQuat);
+      this.neckRestQuat.copy(snap.neckRestQuat);
+    }
+
+    this.weaponSocket.scale.setScalar(1);
+    this.healingPropGroup?.scale.setScalar(1);
+    this.glooPropGroup?.scale.setScalar(1);
+    this.backAccessoryGroup.scale.setScalar(1);
+    this.backAccessoryGroup.position.set(0, 0, 0);
+    this.backHolsterGroup.scale.setScalar(1);
+    this.backHolsterGroup.position.set(0, 0, 0);
+    this.torsoArmorGroup.scale.setScalar(1);
+    this.torsoArmorGroup.position.set(0, 0, 0);
+    this.headArmorGroup.scale.setScalar(1);
+    this.headArmorGroup.position.set(0, 0, 0);
+    this.headAccessoryGroup.scale.setScalar(1);
+    this.headAccessoryGroup.position.set(0, 0, 0);
+    this.hasInitializedStance = false;
+
     if (this.modelGroup) {
       this.modelGroup.visible = true;
       this.attachStandardRigMounts(this.modelGroup);
+      this.applyWeaponSocketForId(this.equippedWeaponId);
+      this.rebuildBackHolster();
     }
   }
 
   private applyGlbBodyInstance(instance: InstantiatedGlbModel): void {
+    if (this.glbBodyInstance === instance) {
+      this.glbBodyInstance = null;
+    }
     this.clearGlbBody();
     this.glbBodyInstance = instance;
     if (this.modelGroup) {
@@ -562,74 +659,206 @@ export class PlayerVisuals implements Subsystem {
     this.glbBodyGroup.add(instance.root);
     this.rigPivot.add(this.glbBodyGroup);
 
-    // Bind animations if present
-    if (instance.animations.length > 0) {
-      const mixer = new THREE.AnimationMixer(instance.root);
-      this.glbBodyMixer = mixer;
-      for (const clip of instance.animations) {
-        const key = clip.name.toLowerCase();
-        const action = mixer.clipAction(clip);
-        this.glbBodyActions.set(key, action);
-      }
-      const idleClip =
-        instance.animations.find((c) => /idle/i.test(c.name)) ?? instance.animations[0];
-      if (idleClip) {
-        const act = mixer.clipAction(idleClip);
-        act.reset().play();
-        this.glbBodyActiveAction = act;
-      }
-    }
-
-    // Attach weaponSocket & backAccessoryGroup onto matching bone if found, or sensible body socket
-    let rightHandBone: THREE.Bone | null = null;
-    let chestBone: THREE.Bone | null = null;
     instance.root.traverse((obj) => {
-      if ((obj as THREE.Bone).isBone) {
-        const lower = obj.name.toLowerCase();
-        if (!rightHandBone && /(righthand|hand_r|hand\.r|r_hand|mixamorigrighthand)/.test(lower)) {
-          rightHandBone = obj as THREE.Bone;
-        }
-        if (!chestBone && /(chest|upperchest|spine2|spine_02|mixamorigspine2)/.test(lower)) {
-          chestBone = obj as THREE.Bone;
-        }
-      }
       if ((obj as THREE.Mesh).isMesh) {
         obj.castShadow = this.shadowCastingEnabled;
         obj.receiveShadow = true;
+        obj.frustumCulled = false;
       }
     });
 
+    const rig = buildGlbHumanoidRig(instance.root, instance.animations);
+    this.glbRigData = rig;
+
+    if (rig.hasFullArmIK) {
+      this.hipsBone = rig.bones.Hips ?? null;
+      this.spineBone = rig.bones.Spine ?? null;
+      this.chestBone = rig.bones.Chest ?? null;
+      this.neckBone = rig.bones.Neck ?? null;
+      this.headBone = rig.bones.Head ?? null;
+      this.leftThighBone = rig.bones.LeftThigh ?? null;
+      this.leftShinBone = rig.bones.LeftShin ?? null;
+      this.leftFootBone = rig.bones.LeftFoot ?? null;
+      this.rightThighBone = rig.bones.RightThigh ?? null;
+      this.rightShinBone = rig.bones.RightShin ?? null;
+      this.rightFootBone = rig.bones.RightFoot ?? null;
+
+      // In standard humanoid GLBs: anatomical RIGHT is trigger arm, anatomical LEFT is support arm
+      this.triggerShoulderBone = rig.bones.RightShoulder ?? null;
+      this.triggerUpperArmBone = rig.bones.RightUpperArm ?? null;
+      this.triggerForearmBone = rig.bones.RightForearm ?? null;
+      this.triggerHandBone = rig.bones.RightHand ?? null;
+      this.supportShoulderBone = rig.bones.LeftShoulder ?? null;
+      this.supportUpperArmBone = rig.bones.LeftUpperArm ?? null;
+      this.supportForearmBone = rig.bones.LeftForearm ?? null;
+      this.supportHandBone = rig.bones.LeftHand ?? null;
+
+      if (this.triggerShoulderBone) {
+        this.triggerShoulderRestQuat.copy(this.triggerShoulderBone.quaternion);
+      } else {
+        this.triggerShoulderRestQuat.identity();
+      }
+      if (this.supportShoulderBone) {
+        this.supportShoulderRestQuat.copy(this.supportShoulderBone.quaternion);
+      } else {
+        this.supportShoulderRestQuat.identity();
+      }
+      if (this.neckBone) {
+        this.neckRestQuat.copy(this.neckBone.quaternion);
+      } else {
+        this.neckRestQuat.identity();
+      }
+    }
+
+    // Attach weaponSocket, healing props, and gloo props onto the GLB right hand bone (or chest/body fallback)
     this.weaponSocket.removeFromParent();
+    this.healingPropGroup?.removeFromParent();
+    this.glooPropGroup?.removeFromParent();
     this.backAccessoryGroup.removeFromParent();
-    if (rightHandBone) {
-      (rightHandBone as THREE.Bone).add(this.weaponSocket);
-      this.weaponSocket.position.set(0, 0, 0);
+    this.backHolsterGroup.removeFromParent();
+    this.torsoArmorGroup.removeFromParent();
+    this.headArmorGroup.removeFromParent();
+    this.headAccessoryGroup.removeFromParent();
+
+    if (rig.hasRightHandBone && rig.bones.RightHand) {
+      rig.bones.RightHand.add(this.weaponSocket);
+      if (this.healingPropGroup) {
+        rig.bones.RightHand.add(this.healingPropGroup);
+      }
+      if (this.glooPropGroup) {
+        rig.bones.RightHand.add(this.glooPropGroup);
+      }
+    } else if (rig.bones.Chest) {
+      rig.bones.Chest.add(this.weaponSocket);
+      this.weaponSocket.scale.setScalar(1 / Math.max(0.0005, rig.chestWorldScale));
     } else {
       this.glbBodyGroup.add(this.weaponSocket);
-      this.weaponSocket.position.set(-0.28, 0.96, 0.16);
+      this.weaponSocket.scale.setScalar(1);
     }
-    if (chestBone) {
-      (chestBone as THREE.Bone).add(this.backAccessoryGroup);
+
+    if (rig.bones.Chest) {
+      const invChestScale = 1 / Math.max(0.0005, rig.chestWorldScale);
+      rig.bones.Chest.add(this.backAccessoryGroup, this.backHolsterGroup, this.torsoArmorGroup);
+      this.backAccessoryGroup.position.set(0, 0, 0);
+      this.backHolsterGroup.position.set(0, 0, 0);
+      this.torsoArmorGroup.position.set(0, 0, 0);
+      this.backAccessoryGroup.scale.setScalar(invChestScale);
+      this.backHolsterGroup.scale.setScalar(invChestScale);
+      this.torsoArmorGroup.scale.setScalar(invChestScale);
     } else {
-      this.glbBodyGroup.add(this.backAccessoryGroup);
+      this.glbBodyGroup.add(this.backAccessoryGroup, this.backHolsterGroup, this.torsoArmorGroup);
+      this.backAccessoryGroup.scale.setScalar(1);
+      this.backHolsterGroup.scale.setScalar(1);
+      this.torsoArmorGroup.scale.setScalar(1);
       this.backAccessoryGroup.position.set(0, 1.18, 0);
+      this.backHolsterGroup.position.set(0, 1.18, 0);
+      this.torsoArmorGroup.position.set(0, 1.18, 0);
     }
+
+    if (rig.bones.Head) {
+      rig.bones.Head.getWorldScale(this.ikTempVec);
+      const headScale = Math.max(
+        0.0005,
+        (Math.abs(this.ikTempVec.x) + Math.abs(this.ikTempVec.y) + Math.abs(this.ikTempVec.z)) / 3,
+      );
+      const invHeadScale = 1 / headScale;
+      rig.bones.Head.add(this.headArmorGroup, this.headAccessoryGroup);
+      this.headArmorGroup.position.set(0, 0, 0);
+      this.headAccessoryGroup.position.set(0, 0, 0);
+      this.headArmorGroup.scale.setScalar(invHeadScale);
+      this.headAccessoryGroup.scale.setScalar(invHeadScale);
+    } else {
+      this.glbBodyGroup.add(this.headArmorGroup, this.headAccessoryGroup);
+      this.headArmorGroup.scale.setScalar(1);
+      this.headAccessoryGroup.scale.setScalar(1);
+      this.headArmorGroup.position.set(0, 1.48, 0);
+      this.headAccessoryGroup.position.set(0, 1.48, 0);
+    }
+
+    // Bind both native GLB clips and retargeted R6 clips into glbBodyMixer
+    const allStates = new Set<PlayerAnimationState>([
+      ...(Object.keys(rig.nativeClips) as PlayerAnimationState[]),
+      ...(Object.keys(rig.retargetedClips) as PlayerAnimationState[]),
+    ]);
+
+    if (allStates.size > 0) {
+      const mixer = new THREE.AnimationMixer(instance.root);
+      this.glbBodyMixer = mixer;
+      this.glbBodyActions.clear();
+      this.glbBodyActiveAction = null;
+      this.glbBodyActiveAnimState = null;
+
+      for (const stateName of allStates) {
+        const clip = rig.nativeClips[stateName] ?? rig.retargetedClips[stateName];
+        if (!clip) continue;
+        const action = mixer.clipAction(clip);
+        if (
+          stateName === 'Death' ||
+          stateName === 'Vault' ||
+          stateName === 'Jump' ||
+          stateName === 'Land'
+        ) {
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = true;
+        } else if (stateName === 'PunchLeft' || stateName === 'PunchRight') {
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = false;
+        }
+        this.glbBodyActions.set(stateName, action);
+      }
+
+      const idleAct =
+        this.glbBodyActions.get('Idle') ??
+        this.glbBodyActions.values().next().value ??
+        null;
+      if (idleAct) {
+        idleAct.reset().setEffectiveWeight(1.0).play();
+        this.glbBodyActiveAction = idleAct;
+        this.glbBodyActiveAnimState = 'Idle';
+        mixer.update(0.016);
+      }
+    }
+
+    this.hasInitializedStance = false;
+    this.applyWeaponSocketForId(this.equippedWeaponId);
+    this.rebuildBackHolster();
   }
 
   private attachStandardRigMounts(scene: THREE.Group): void {
     this.weaponSocket.removeFromParent();
+    this.healingPropGroup?.removeFromParent();
+    this.glooPropGroup?.removeFromParent();
     this.backAccessoryGroup.removeFromParent();
+    this.backHolsterGroup.removeFromParent();
+    this.torsoArmorGroup.removeFromParent();
+    this.headArmorGroup.removeFromParent();
+    this.headAccessoryGroup.removeFromParent();
     this.backAccessoryGroup.position.set(0, 0, 0);
+    this.backHolsterGroup.position.set(0, 0, 0);
+    this.torsoArmorGroup.position.set(0, 0, 0);
+    this.headArmorGroup.position.set(0, 0, 0);
+    this.headAccessoryGroup.position.set(0, 0, 0);
     this.weaponSocket.position.set(0, 0, 0);
     if (this.triggerHandBone) {
       this.triggerHandBone.add(this.weaponSocket);
+      if (this.healingPropGroup) {
+        this.triggerHandBone.add(this.healingPropGroup);
+      }
+      if (this.glooPropGroup) {
+        this.triggerHandBone.add(this.glooPropGroup);
+      }
     } else {
       scene.add(this.weaponSocket);
     }
     if (this.chestBone) {
-      this.chestBone.add(this.backAccessoryGroup);
+      this.chestBone.add(this.torsoArmorGroup, this.backAccessoryGroup, this.backHolsterGroup);
     } else {
-      scene.add(this.backAccessoryGroup);
+      scene.add(this.torsoArmorGroup, this.backAccessoryGroup, this.backHolsterGroup);
+    }
+    if (this.headBone) {
+      this.headBone.add(this.headArmorGroup, this.headAccessoryGroup);
+    } else {
+      scene.add(this.headArmorGroup, this.headAccessoryGroup);
     }
   }
 
@@ -817,11 +1046,52 @@ export class PlayerVisuals implements Subsystem {
     this.equippedWeaponId = weaponId;
     const profile = getWeaponGripProfile(weaponId);
     computeWeaponSocketTransform(profile, this.weaponSocketBasePos, this.weaponSocketBaseEuler);
-    this.weaponSocket.position.copy(this.weaponSocketBasePos);
-    this.weaponSocket.rotation.copy(this.weaponSocketBaseEuler);
+    this.weaponSocketBaseQuat.setFromEuler(this.weaponSocketBaseEuler);
+
+    if (this.glbBodyInstance && this.glbRigData) {
+      if (this.glbRigData.hasRightHandBone) {
+        const invScale = 1 / Math.max(0.0005, this.glbRigData.rightHandWorldScale);
+        this.weaponSocket.scale.setScalar(invScale);
+        this.weaponSocket.position
+          .copy(this.weaponSocketBasePos)
+          .multiplyScalar(this.glbRigData.rightHandPalmScale)
+          .applyQuaternion(this.glbRigData.rightHandSocketLocalQuat)
+          .multiplyScalar(invScale);
+        this.weaponSocket.quaternion
+          .copy(this.glbRigData.rightHandSocketLocalQuat)
+          .multiply(this.weaponSocketBaseQuat);
+      } else {
+        const invScale = this.glbRigData.bones.Chest
+          ? 1 / Math.max(0.0005, this.glbRigData.chestWorldScale)
+          : 1;
+        this.weaponSocket.scale.setScalar(invScale);
+        if (this.glbRigData.bones.Chest) {
+          this.weaponSocket.position.set(-0.26 * invScale, -0.02 * invScale, 0.24 * invScale);
+        } else {
+          this.weaponSocket.position.set(-0.26, 1.18, 0.24);
+        }
+        this.weaponSocket.rotation.set(0.08, 0.22, 0, 'YXZ');
+      }
+    } else {
+      this.weaponSocket.scale.setScalar(1);
+      this.weaponSocket.position.copy(this.weaponSocketBasePos);
+      this.weaponSocket.quaternion.copy(this.weaponSocketBaseQuat);
+    }
+
     if (prevId !== weaponId) {
       this.hasInitializedStance = false;
     }
+  }
+
+  setWeaponSwayMult(swayMult: number): void {
+    this.weaponSwayMult = Number.isFinite(swayMult) ? Math.max(0.2, swayMult) : 1.0;
+  }
+
+  setWeaponHandlingStats(swayMult: number, switchTimeSec: number): void {
+    this.setWeaponSwayMult(swayMult);
+    this.weaponSwitchTimeSec = Number.isFinite(switchTimeSec)
+      ? clamp(switchTimeSec, 0.14, 0.6)
+      : 0.28;
   }
 
   setEquippedWeaponId(weaponId: string | null): void {
@@ -900,8 +1170,9 @@ export class PlayerVisuals implements Subsystem {
           this.pendingTargetBackMeshes.push(dedupedBack[i]);
         }
         this.setBackHolsteredWeaponsInternal(this.pendingTargetBackMeshes);
-        this.switchAnimDuration = 0.14;
-        this.switchAnimTimer = Math.max(0.02, 0.14 * elapsedProgress);
+        const drawDur = clamp(this.weaponSwitchTimeSec * 0.52, 0.09, 0.26);
+        this.switchAnimDuration = drawDur;
+        this.switchAnimTimer = Math.max(0.02, drawDur * elapsedProgress);
         this.switchStage = 2;
         return;
       }
@@ -974,7 +1245,7 @@ export class PlayerVisuals implements Subsystem {
         if (m !== prevHand) this.switchIntermediateBackMeshes.push(m);
       }
       this.setBackHolsteredWeaponsInternal(this.switchIntermediateBackMeshes);
-      this.switchAnimDuration = 0.14;
+      this.switchAnimDuration = clamp(this.weaponSwitchTimeSec * 0.48, 0.08, 0.24);
       this.switchAnimTimer = this.switchAnimDuration;
       this.switchStage = 1;
       return;
@@ -984,7 +1255,7 @@ export class PlayerVisuals implements Subsystem {
     if (prevHand === null && targetHandMesh !== null) {
       const wasOnBack = this.holsteredMeshes.includes(targetHandMesh);
       if (wasOnBack) {
-        this.switchAnimDuration = 0.11;
+        this.switchAnimDuration = clamp(this.weaponSwitchTimeSec * 0.42, 0.08, 0.22);
         this.switchAnimTimer = this.switchAnimDuration;
         this.switchStage = 1;
         return;
@@ -994,7 +1265,7 @@ export class PlayerVisuals implements Subsystem {
         this.pendingTargetBackMeshes,
         this.pendingTargetWeaponId,
       );
-      this.switchAnimDuration = 0.16;
+      this.switchAnimDuration = clamp(this.weaponSwitchTimeSec * 0.55, 0.09, 0.26);
       this.switchAnimTimer = this.switchAnimDuration;
       this.switchStage = 2;
       return;
@@ -1009,7 +1280,7 @@ export class PlayerVisuals implements Subsystem {
           this.pendingTargetBackMeshes,
           this.pendingTargetWeaponId,
         );
-        this.switchAnimDuration = 0.16;
+        this.switchAnimDuration = clamp(this.weaponSwitchTimeSec * 0.55, 0.09, 0.26);
         this.switchAnimTimer = this.switchAnimDuration;
         this.switchStage = 2;
         return;
@@ -1023,7 +1294,7 @@ export class PlayerVisuals implements Subsystem {
       }
       this.switchIntermediateBackMeshes.push(targetHandMesh);
       this.setBackHolsteredWeaponsInternal(this.switchIntermediateBackMeshes);
-      this.switchAnimDuration = 0.14;
+      this.switchAnimDuration = clamp(this.weaponSwitchTimeSec * 0.48, 0.08, 0.24);
       this.switchAnimTimer = this.switchAnimDuration;
       this.switchStage = 1;
     }
@@ -1280,6 +1551,30 @@ export class PlayerVisuals implements Subsystem {
     } else {
       this.neckRestQuat.identity();
     }
+    this.r6BonesSnapshot = {
+      hipsBone: this.hipsBone,
+      spineBone: this.spineBone,
+      chestBone: this.chestBone,
+      neckBone: this.neckBone,
+      headBone: this.headBone,
+      leftThighBone: this.leftThighBone,
+      leftShinBone: this.leftShinBone,
+      leftFootBone: this.leftFootBone,
+      rightThighBone: this.rightThighBone,
+      rightShinBone: this.rightShinBone,
+      rightFootBone: this.rightFootBone,
+      triggerShoulderBone: this.triggerShoulderBone,
+      triggerUpperArmBone: this.triggerUpperArmBone,
+      triggerForearmBone: this.triggerForearmBone,
+      triggerHandBone: this.triggerHandBone,
+      supportShoulderBone: this.supportShoulderBone,
+      supportUpperArmBone: this.supportUpperArmBone,
+      supportForearmBone: this.supportForearmBone,
+      supportHandBone: this.supportHandBone,
+      triggerShoulderRestQuat: this.triggerShoulderRestQuat.clone(),
+      supportShoulderRestQuat: this.supportShoulderRestQuat.clone(),
+      neckRestQuat: this.neckRestQuat.clone(),
+    };
     this.hasInitializedStance = false;
 
     // Attach weapon socket & healing prop mount directly to anatomical right trigger hand
@@ -1597,10 +1892,12 @@ export class PlayerVisuals implements Subsystem {
     snapshot: PlayerStateSnapshot,
     delta: number,
   ): PlayerAnimationState {
+    const isGlbMode = Boolean(this.glbBodyInstance);
+    const actionMap = isGlbMode ? this.glbBodyActions : this.actions;
     const baseState = this.resolveBaseLocomotionState(snapshot);
     const overlay = this.resolveActiveOverlay(snapshot);
-    const idleAction = this.actions.get('Idle');
-    if (!this.fullClipsBound) {
+    const idleAction = actionMap.get('Idle');
+    if (!isGlbMode && !this.fullClipsBound) {
       if (!snapshot.isLobby || baseState !== 'Idle' || overlay !== null || Boolean(snapshot.activeEmoteId)) {
         this.ensureAllAnimationClipsBound();
       } else if (idleAction) {
@@ -1615,12 +1912,14 @@ export class PlayerVisuals implements Subsystem {
       }
     }
 
-    const walkAction = this.actions.get('Walk');
-    const runAction = this.actions.get('Run');
-    const crouchIdleAction = this.actions.get('CrouchIdle');
-    const crouchWalkAction = this.actions.get('CrouchWalk');
+    const walkAction = actionMap.get('Walk');
+    const runAction = actionMap.get('Run');
+    const crouchIdleAction = actionMap.get('CrouchIdle');
+    const crouchWalkAction = actionMap.get('CrouchWalk');
+    const curActiveAction = isGlbMode ? this.glbBodyActiveAction : this.activeAction;
+    const curActiveAnimState = isGlbMode ? this.glbBodyActiveAnimState : this.activeAnimState;
 
-    if (snapshot.activeEmoteId && snapshot.isAlive && baseState !== 'Death') {
+    if (!isGlbMode && snapshot.activeEmoteId && snapshot.isAlive && baseState !== 'Death') {
       let emoteAction = this.emoteActions.get(snapshot.activeEmoteId) ?? null;
       if (!emoteAction && this.mixer) {
         const clip = getR6EmoteClip(snapshot.activeEmoteId);
@@ -1671,7 +1970,7 @@ export class PlayerVisuals implements Subsystem {
         }
         return 'Idle';
       }
-    } else if (this.activeEmoteAction) {
+    } else if (!isGlbMode && this.activeEmoteAction) {
       const fadingEmote = this.activeEmoteAction;
       this.activeEmoteAction = null;
       this.activeEmoteId = null;
@@ -1699,32 +1998,31 @@ export class PlayerVisuals implements Subsystem {
       baseState === 'CrouchWalk';
 
     if (baseState === 'SwimIdle' || baseState === 'SwimMove') {
-      // Fade out any lingering ground weights and play swimming loop smoothly
       const fadeSec = 0.16;
       if (this.outgoingNonLocoAction) {
         this.outgoingNonLocoAction.fadeOut(fadeSec);
         this.outgoingNonLocoAction = null;
         this.outgoingNonLocoWeight = 0;
       }
-      if (idleAction && idleAction !== this.activeAction && idleAction.getEffectiveWeight() > 0.001) {
+      if (idleAction && idleAction !== curActiveAction && idleAction.getEffectiveWeight() > 0.001) {
         idleAction.fadeOut(fadeSec);
       }
-      if (walkAction && walkAction !== this.activeAction && walkAction.getEffectiveWeight() > 0.001) {
+      if (walkAction && walkAction !== curActiveAction && walkAction.getEffectiveWeight() > 0.001) {
         walkAction.fadeOut(fadeSec);
       }
-      if (runAction && runAction !== this.activeAction && runAction.getEffectiveWeight() > 0.001) {
+      if (runAction && runAction !== curActiveAction && runAction.getEffectiveWeight() > 0.001) {
         runAction.fadeOut(fadeSec);
       }
       if (
         crouchIdleAction &&
-        crouchIdleAction !== this.activeAction &&
+        crouchIdleAction !== curActiveAction &&
         crouchIdleAction.getEffectiveWeight() > 0.001
       ) {
         crouchIdleAction.fadeOut(fadeSec);
       }
       if (
         crouchWalkAction &&
-        crouchWalkAction !== this.activeAction &&
+        crouchWalkAction !== curActiveAction &&
         crouchWalkAction.getEffectiveWeight() > 0.001
       ) {
         crouchWalkAction.fadeOut(fadeSec);
@@ -1737,10 +2035,11 @@ export class PlayerVisuals implements Subsystem {
       this.crouchClipWeight = 0;
       this.groundLocoMasterWeight = 1;
 
-      this.playAnimState(baseState, fadeSec);
-      if (this.activeAction) {
+      this.playAnimState(baseState, fadeSec, isGlbMode);
+      const updatedAct = isGlbMode ? this.glbBodyActiveAction : this.activeAction;
+      if (updatedAct) {
         const horizSpeed = Math.hypot(snapshot.velocity.x, snapshot.velocity.z);
-        this.activeAction.setEffectiveTimeScale(
+        updatedAct.setEffectiveTimeScale(
           baseState === 'SwimMove' ? clamp(horizSpeed / 3.4, 0.75, 1.35) : 1.0,
         );
       }
@@ -1767,7 +2066,6 @@ export class PlayerVisuals implements Subsystem {
         targetCrouchIdleW = 1;
       } else if (baseState === 'CrouchWalk') {
         if (horizSpeed <= 0.14) {
-          // Remote player snapshot may lack velocity vector while broadcasting CrouchWalk state
           targetCrouchWalkW = 1;
         } else {
           const crouchRamp = clamp((horizSpeed - 0.14) / (crouchNominal * 0.42), 0.35, 1);
@@ -1790,20 +2088,19 @@ export class PlayerVisuals implements Subsystem {
         targetWalkW = 1 - runRamp;
       }
 
-      // If switching from non-locomotion state (Jump/Fall/Land/Vault/Prone), smoothly transfer weight without popping
       if (
-        this.activeAction &&
-        this.activeAnimState !== 'Idle' &&
-        this.activeAnimState !== 'Walk' &&
-        this.activeAnimState !== 'Run' &&
-        this.activeAnimState !== 'CrouchIdle' &&
-        this.activeAnimState !== 'CrouchWalk'
+        curActiveAction &&
+        curActiveAnimState !== 'Idle' &&
+        curActiveAnimState !== 'Walk' &&
+        curActiveAnimState !== 'Run' &&
+        curActiveAnimState !== 'CrouchIdle' &&
+        curActiveAnimState !== 'CrouchWalk'
       ) {
-        if (this.outgoingNonLocoAction && this.outgoingNonLocoAction !== this.activeAction) {
+        if (this.outgoingNonLocoAction && this.outgoingNonLocoAction !== curActiveAction) {
           this.outgoingNonLocoAction.stopFading().setEffectiveWeight(0);
         }
-        this.outgoingNonLocoAction = this.activeAction;
-        this.outgoingNonLocoWeight = clamp(this.activeAction.getEffectiveWeight(), 0.05, 1.0);
+        this.outgoingNonLocoAction = curActiveAction;
+        this.outgoingNonLocoWeight = clamp(curActiveAction.getEffectiveWeight(), 0.05, 1.0);
         this.outgoingNonLocoAction.stopFading();
         this.smoothedIdleWeight = targetIdleW;
         this.smoothedWalkWeight = targetWalkW;
@@ -1877,31 +2174,32 @@ export class PlayerVisuals implements Subsystem {
       if (!crouchIdleAction.isRunning()) crouchIdleAction.play();
       if (!crouchWalkAction.isRunning()) crouchWalkAction.play();
 
-      // Lock normalized stride phase across Walk (0.88s), Run (0.56s), and CrouchWalk (0.92s) so legs never scissor
+      const walkDur = Math.max(0.1, walkAction.getClip().duration || 0.88);
+      const runDur = Math.max(0.1, runAction.getClip().duration || 0.56);
+      const crouchWalkDur = Math.max(0.1, crouchWalkAction.getClip().duration || 0.92);
       const movingCount =
         (wWalk > 0.01 ? 1 : 0) + (wRun > 0.01 ? 1 : 0) + (wCrouchWalk > 0.01 ? 1 : 0);
       if (movingCount >= 2) {
         let masterPhase = 0;
         if (wRun >= wWalk && wRun >= wCrouchWalk) {
-          masterPhase = (runAction.time % 0.56) / 0.56;
+          masterPhase = (runAction.time % runDur) / runDur;
         } else if (wCrouchWalk >= wWalk && wCrouchWalk >= wRun) {
-          masterPhase = (crouchWalkAction.time % 0.92) / 0.92;
+          masterPhase = (crouchWalkAction.time % crouchWalkDur) / crouchWalkDur;
         } else {
-          masterPhase = (walkAction.time % 0.88) / 0.88;
+          masterPhase = (walkAction.time % walkDur) / walkDur;
         }
         if (masterPhase < 0) masterPhase += 1;
         if (wWalk > 0.01 && !(wWalk >= wRun && wWalk >= wCrouchWalk)) {
-          walkAction.time = masterPhase * 0.88;
+          walkAction.time = masterPhase * walkDur;
         }
         if (wRun > 0.01 && !(wRun >= wWalk && wRun >= wCrouchWalk)) {
-          runAction.time = masterPhase * 0.56;
+          runAction.time = masterPhase * runDur;
         }
         if (wCrouchWalk > 0.01 && !(wCrouchWalk >= wWalk && wCrouchWalk >= wRun)) {
-          crouchWalkAction.time = masterPhase * 0.92;
+          crouchWalkAction.time = masterPhase * crouchWalkDur;
         }
       }
 
-      // Speed-matched playback rate so shoe ground travel matches horizontal velocity (zero skating)
       const targetWalkScale = clamp(
         horizSpeed / Math.max(1.8, walkNominal * Math.max(0.45, wWalk + 0.2)),
         0.52,
@@ -1954,10 +2252,14 @@ export class PlayerVisuals implements Subsystem {
       if (wCrouchWalk > domW) {
         domAction = crouchWalkAction;
       }
-      this.activeAction = domAction;
-      this.activeAnimState = baseState;
+      if (isGlbMode) {
+        this.glbBodyActiveAction = domAction;
+        this.glbBodyActiveAnimState = baseState;
+      } else {
+        this.activeAction = domAction;
+        this.activeAnimState = baseState;
+      }
     } else {
-      // Non-locomotion state (Jump, Fall, Land, ProneIdle, ProneMove, Skydive, Parachute, Vault, Sit, Death)
       const fadeSec =
         baseState === 'ProneIdle' || baseState === 'ProneMove'
           ? 0.2
@@ -1967,8 +2269,8 @@ export class PlayerVisuals implements Subsystem {
               ? 0.09
               : 0.14;
 
-      if (this.activeAnimState !== baseState) {
-        const nextAction = this.actions.get(baseState) ?? null;
+      if (curActiveAnimState !== baseState) {
+        const nextAction = actionMap.get(baseState) ?? null;
         if (this.outgoingNonLocoAction && this.outgoingNonLocoAction !== nextAction) {
           if (this.outgoingNonLocoAction.getEffectiveWeight() > 0.001) {
             this.outgoingNonLocoAction.fadeOut(fadeSec);
@@ -1978,7 +2280,6 @@ export class PlayerVisuals implements Subsystem {
           this.outgoingNonLocoAction = null;
           this.outgoingNonLocoWeight = 0;
         }
-        // Fade out all active ground locomotion weights cleanly from their current blended values (no snap)
         const locoList = [idleAction, walkAction, runAction, crouchIdleAction, crouchWalkAction];
         for (let i = 0; i < locoList.length; i++) {
           const act = locoList[i];
@@ -1998,34 +2299,35 @@ export class PlayerVisuals implements Subsystem {
         this.crouchClipWeight = 0;
         this.groundLocoMasterWeight = 1;
 
-        this.playAnimState(baseState, fadeSec);
+        this.playAnimState(baseState, fadeSec, isGlbMode);
       }
 
-      if (this.activeAction) {
+      const updatedAct = isGlbMode ? this.glbBodyActiveAction : this.activeAction;
+      const updatedState = isGlbMode ? this.glbBodyActiveAnimState : this.activeAnimState;
+      if (updatedAct) {
         const horizSpeed = Math.hypot(snapshot.velocity.x, snapshot.velocity.z);
-        if (this.activeAnimState === 'ProneMove') {
+        if (updatedState === 'ProneMove') {
           const targetScale = clamp(
             horizSpeed / Math.max(0.8, snapshot.movementSpeed * 0.38),
             0.55,
             1.35,
           );
           this.smoothedProneTimeScale = damp(this.smoothedProneTimeScale, targetScale, 12, delta);
-          this.activeAction.setEffectiveTimeScale(this.smoothedProneTimeScale);
-        } else if (this.activeAnimState === 'Vault') {
+          updatedAct.setEffectiveTimeScale(this.smoothedProneTimeScale);
+        } else if (updatedState === 'Vault') {
           const modeScale =
             snapshot.vaultMode === 'jump'
               ? 0.52 / 0.34
               : snapshot.vaultMode === 'walk'
-                ? 0.52 / 0.50
+                ? 0.52 / 0.5
                 : 0.52 / 0.38;
-          this.activeAction.setEffectiveTimeScale(modeScale);
+          updatedAct.setEffectiveTimeScale(modeScale);
         } else {
-          this.activeAction.setEffectiveTimeScale(1.0);
+          updatedAct.setEffectiveTimeScale(1.0);
         }
       }
     }
 
-    // Layer upper-body-only action overlays (Shoot / Reload / PunchLeft / PunchRight) cleanly without freezing legs
     const allowOverlay =
       overlay !== null &&
       baseState !== 'Death' &&
@@ -2038,7 +2340,7 @@ export class PlayerVisuals implements Subsystem {
       baseState !== 'Sit';
 
     if (allowOverlay && overlay) {
-      const nextOverlay = this.actions.get(overlay) ?? null;
+      const nextOverlay = actionMap.get(overlay) ?? null;
       if (nextOverlay) {
         if (this.activeOverlayAction && this.activeOverlayAction !== nextOverlay) {
           this.activeOverlayAction.fadeOut(0.08);
@@ -2054,7 +2356,6 @@ export class PlayerVisuals implements Subsystem {
           nextOverlay.stopFading();
           if (!nextOverlay.isRunning()) nextOverlay.play();
         }
-        // Higher relative weight affects ONLY upper-body tracks in Shoot/Reload/Punch clips; legs remain 100% locomotion!
         const overlayInfluence =
           overlay === 'PunchLeft' || overlay === 'PunchRight'
             ? 3.8
@@ -2072,20 +2373,23 @@ export class PlayerVisuals implements Subsystem {
     return baseState;
   }
 
-  private playAnimState(state: PlayerAnimationState, fadeSec: number): void {
-    if (this.activeAnimState === state && this.activeAction) return;
-    const nextAction = this.actions.get(state) ?? this.actions.get('Idle');
+  private playAnimState(state: PlayerAnimationState, fadeSec: number, isGlbMode = false): void {
+    const actionMap = isGlbMode ? this.glbBodyActions : this.actions;
+    const curState = isGlbMode ? this.glbBodyActiveAnimState : this.activeAnimState;
+    const curAction = isGlbMode ? this.glbBodyActiveAction : this.activeAction;
+    if (curState === state && curAction) return;
+    const nextAction = actionMap.get(state) ?? actionMap.get('Idle');
     if (!nextAction) return;
 
-    const prevAction = this.activeAction;
+    const prevAction = curAction;
     if (
       prevAction &&
       prevAction !== nextAction &&
-      prevAction !== this.actions.get('Idle') &&
-      prevAction !== this.actions.get('Walk') &&
-      prevAction !== this.actions.get('Run') &&
-      prevAction !== this.actions.get('CrouchIdle') &&
-      prevAction !== this.actions.get('CrouchWalk')
+      prevAction !== actionMap.get('Idle') &&
+      prevAction !== actionMap.get('Walk') &&
+      prevAction !== actionMap.get('Run') &&
+      prevAction !== actionMap.get('CrouchIdle') &&
+      prevAction !== actionMap.get('CrouchWalk')
     ) {
       if (prevAction.getEffectiveWeight() > 0.001) {
         prevAction.fadeOut(fadeSec);
@@ -2110,8 +2414,13 @@ export class PlayerVisuals implements Subsystem {
     if (prevAction && prevAction !== nextAction) {
       nextAction.fadeIn(fadeSec);
     }
-    this.activeAction = nextAction;
-    this.activeAnimState = state;
+    if (isGlbMode) {
+      this.glbBodyActiveAction = nextAction;
+      this.glbBodyActiveAnimState = state;
+    } else {
+      this.activeAction = nextAction;
+      this.activeAnimState = state;
+    }
   }
 
   private resolveStanceKind(
@@ -2203,6 +2512,68 @@ export class PlayerVisuals implements Subsystem {
     }
   }
 
+  private getEffectiveTotalScale(): number {
+    return this.glbBodyInstance
+      ? this.modelScale
+      : this.modelScale * (this.modelGroup ? this.modelGroup.scale.y : 1);
+  }
+
+  private getGlbHandPropScale(): number {
+    if (this.glbBodyInstance && this.glbRigData?.hasRightHandBone) {
+      return 1 / Math.max(0.0005, this.glbRigData.rightHandWorldScale);
+    }
+    return 1;
+  }
+
+  private buildTriggerArmBones(): TwoBoneArmBones {
+    const rest = this.glbRigData?.hasFullArmIK ? this.glbRigData.restOffsets : null;
+    return {
+      shoulder: this.triggerShoulderBone,
+      shoulderRestQuat: this.triggerShoulderRestQuat,
+      upperArm: this.triggerUpperArmBone,
+      forearm: this.triggerForearmBone,
+      hand: this.triggerHandBone,
+      upperArmRestOffsetQuat: rest?.RightUpperArm ?? null,
+      forearmRestOffsetQuat: rest?.RightForearm ?? null,
+      handRestOffsetQuat: rest?.RightHand ?? null,
+      isLeftArm: false,
+    };
+  }
+
+  private buildSupportArmBones(): TwoBoneArmBones {
+    const rest = this.glbRigData?.hasFullArmIK ? this.glbRigData.restOffsets : null;
+    return {
+      shoulder: this.supportShoulderBone,
+      shoulderRestQuat: this.supportShoulderRestQuat,
+      upperArm: this.supportUpperArmBone,
+      forearm: this.supportForearmBone,
+      hand: this.supportHandBone,
+      upperArmRestOffsetQuat: rest?.LeftUpperArm ?? null,
+      forearmRestOffsetQuat: rest?.LeftForearm ?? null,
+      handRestOffsetQuat: rest?.LeftHand ?? null,
+      isLeftArm: true,
+    };
+  }
+
+  private applyRigSpaceRotationDelta(
+    bone: THREE.Bone,
+    slot: 'Spine' | 'Chest' | 'Neck' | 'Head',
+    pitch: number,
+    yaw: number,
+    roll = 0,
+  ): void {
+    this.ikTempEuler.set(pitch, yaw, roll, 'YXZ');
+    this.ikTempQuat.setFromEuler(this.ikTempEuler);
+    const offset = this.glbRigData?.restOffsets[slot];
+    if (offset) {
+      // Q_glb_new = Q_glb_cur * (offset^-1 * deltaR6 * offset)
+      this.ikDeltaScratchQuat.copy(offset).invert().multiply(this.ikTempQuat).multiply(offset);
+      bone.quaternion.multiply(this.ikDeltaScratchQuat);
+    } else {
+      bone.quaternion.multiply(this.ikTempQuat);
+    }
+  }
+
   private applyHealingPoseAndArmIK(
     healing: NonNullable<PlayerStateSnapshot['healingState']>,
     delta: number,
@@ -2224,6 +2595,17 @@ export class PlayerVisuals implements Subsystem {
     this.ensureHealingProps();
     if (this.healingPropGroup) {
       this.healingPropGroup.visible = true;
+      const invHand = this.getGlbHandPropScale();
+      this.healingPropGroup.scale.setScalar(invHand);
+      if (this.glbRigData?.hasRightHandBone) {
+        this.healingPropGroup.position
+          .set(0.01, -0.06, 0.05)
+          .multiplyScalar(this.glbRigData.rightHandPalmScale)
+          .applyQuaternion(this.glbRigData.rightHandSocketLocalQuat)
+          .multiplyScalar(invHand);
+      } else {
+        this.healingPropGroup.position.set(0.01, -0.06, 0.05);
+      }
       for (const key of ['bandage', 'medkit', 'shield', 'syringe', 'drink'] as const) {
         const part = this.healingPropParts[key];
         if (part) part.visible = key === healing.kind;
@@ -2234,25 +2616,18 @@ export class PlayerVisuals implements Subsystem {
     const phase = elapsed * 5.4;
 
     // Gentle forward head & chest focus toward torso/forearm while keeping legs walking/standing
-    this.ikTempEuler.set(0.08 * w, 0, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.spineBone.quaternion.multiply(this.ikTempQuat);
-
-    this.ikTempEuler.set(0.11 * w, 0, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.chestBone.quaternion.multiply(this.ikTempQuat);
+    this.applyRigSpaceRotationDelta(this.spineBone, 'Spine', 0.08 * w, 0, 0);
+    this.applyRigSpaceRotationDelta(this.chestBone, 'Chest', 0.11 * w, 0, 0);
 
     if (this.headBone) {
       const headPitch = healing.kind === 'drink' ? -0.14 : 0.18;
-      this.ikTempEuler.set(headPitch * w, 0, 0, 'YXZ');
-      this.ikTempQuat.setFromEuler(this.ikTempEuler);
-      this.headBone.quaternion.multiply(this.ikTempQuat);
+      this.applyRigSpaceRotationDelta(this.headBone, 'Head', headPitch * w, 0, 0);
     }
 
     updateWorldMatrixChain(null, this.chestBone);
     this.chestBone.getWorldPosition(this.ikChestPos);
     this.rigPivot.getWorldQuaternion(this.ikRigQuat);
-    const totalScale = this.modelScale * (this.modelGroup ? this.modelGroup.scale.y : 1);
+    const totalScale = this.getEffectiveTotalScale();
 
     // Left support hand position (braces forearm/chest) & Right hand applying item
     let lx = 0.04;
@@ -2316,13 +2691,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikTempEuler);
     this.ikRightHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.triggerShoulderBone,
-        shoulderRestQuat: this.triggerShoulderRestQuat,
-        upperArm: this.triggerUpperArmBone,
-        forearm: this.triggerForearmBone,
-        hand: this.triggerHandBone,
-      },
+      bones: this.buildTriggerArmBones(),
       targetWristWorldPos: this.ikRightWristPos,
       targetHandWorldQuat: this.ikRightHandQuat,
       elbowPoleWorldDir: this.ikRightPoleDir,
@@ -2338,13 +2707,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikTempEuler);
     this.ikLeftHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.supportShoulderBone,
-        shoulderRestQuat: this.supportShoulderRestQuat,
-        upperArm: this.supportUpperArmBone,
-        forearm: this.supportForearmBone,
-        hand: this.supportHandBone,
-      },
+      bones: this.buildSupportArmBones(),
       targetWristWorldPos: this.ikLeftWristPos,
       targetHandWorldQuat: this.ikLeftHandQuat,
       elbowPoleWorldDir: this.ikLeftPoleDir,
@@ -2497,8 +2860,18 @@ export class PlayerVisuals implements Subsystem {
 
     if (this.glooPropGroup && this.glooCoreMat && this.glooRingMat) {
       if (propScale > 0.03) {
+        const invHand = this.getGlbHandPropScale();
         this.glooPropGroup.visible = true;
-        this.glooPropGroup.scale.setScalar(propScale);
+        this.glooPropGroup.scale.setScalar(propScale * invHand);
+        if (this.glbRigData?.hasRightHandBone) {
+          this.glooPropGroup.position
+            .set(0.01, -0.06, 0.06)
+            .multiplyScalar(this.glbRigData.rightHandPalmScale)
+            .applyQuaternion(this.glbRigData.rightHandSocketLocalQuat)
+            .multiplyScalar(invHand);
+        } else {
+          this.glooPropGroup.position.set(0.01, -0.06, 0.06);
+        }
         this.glooPropGroup.rotation.y = elapsed * 2.4;
         this.glooPropGroup.rotation.z = Math.sin(elapsed * 1.7) * 0.22;
         this.glooCoreMat.color.set(this.glooLastAccentHex);
@@ -2511,13 +2884,8 @@ export class PlayerVisuals implements Subsystem {
 
     if (armWeight <= 0.01) return;
 
-    this.ikTempEuler.set(torsoPitch * 0.45, torsoYaw * 0.45, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.spineBone.quaternion.multiply(this.ikTempQuat);
-
-    this.ikTempEuler.set(torsoPitch * 0.55, torsoYaw * 0.55, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.chestBone.quaternion.multiply(this.ikTempQuat);
+    this.applyRigSpaceRotationDelta(this.spineBone, 'Spine', torsoPitch * 0.45, torsoYaw * 0.45, 0);
+    this.applyRigSpaceRotationDelta(this.chestBone, 'Chest', torsoPitch * 0.55, torsoYaw * 0.55, 0);
 
     updateWorldMatrixChain(null, this.chestBone);
     this.chestBone.getWorldPosition(this.ikChestPos);
@@ -2527,7 +2895,7 @@ export class PlayerVisuals implements Subsystem {
     } else {
       this.rigPivot.getWorldQuaternion(this.ikRigQuat);
     }
-    const totalScale = this.modelScale * (this.modelGroup ? this.modelGroup.scale.y : 1);
+    const totalScale = this.getEffectiveTotalScale();
 
     // Trigger (right) hand holding the Gloo Wall orb ready in front
     this.ikTempVec.set(rx * totalScale, ry * totalScale, rz * totalScale).applyQuaternion(this.ikRigQuat);
@@ -2541,13 +2909,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikTempEuler);
     this.ikRightHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.triggerShoulderBone,
-        shoulderRestQuat: this.triggerShoulderRestQuat,
-        upperArm: this.triggerUpperArmBone,
-        forearm: this.triggerForearmBone,
-        hand: this.triggerHandBone,
-      },
+      bones: this.buildTriggerArmBones(),
       targetWristWorldPos: this.ikRightWristPos,
       targetHandWorldQuat: this.ikRightHandQuat,
       elbowPoleWorldDir: this.ikRightPoleDir,
@@ -2570,13 +2932,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikTempEuler);
     this.ikLeftHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.supportShoulderBone,
-        shoulderRestQuat: this.supportShoulderRestQuat,
-        upperArm: this.supportUpperArmBone,
-        forearm: this.supportForearmBone,
-        hand: this.supportHandBone,
-      },
+      bones: this.buildSupportArmBones(),
       targetWristWorldPos: this.ikLeftWristPos,
       targetHandWorldQuat: this.ikLeftHandQuat,
       elbowPoleWorldDir: this.ikLeftPoleDir,
@@ -2707,8 +3063,18 @@ export class PlayerVisuals implements Subsystem {
 
     if (this.glooPropGroup && this.glooCoreMat && this.glooRingMat) {
       if (propScale > 0.02) {
+        const invHand = this.getGlbHandPropScale();
         this.glooPropGroup.visible = true;
-        this.glooPropGroup.scale.setScalar(propScale);
+        this.glooPropGroup.scale.setScalar(propScale * invHand);
+        if (this.glbRigData?.hasRightHandBone) {
+          this.glooPropGroup.position
+            .set(0.01, -0.06, 0.06)
+            .multiplyScalar(this.glbRigData.rightHandPalmScale)
+            .applyQuaternion(this.glbRigData.rightHandSocketLocalQuat)
+            .multiplyScalar(invHand);
+        } else {
+          this.glooPropGroup.position.set(0.01, -0.06, 0.06);
+        }
         this.glooPropGroup.rotation.y = elapsed * 8.5;
         this.glooPropGroup.rotation.z = elapsed * 5.2;
         this.glooCoreMat.color.set(glooDeploy.accentHex);
@@ -2720,13 +3086,8 @@ export class PlayerVisuals implements Subsystem {
     }
 
     // Subtle dynamic torso lean & shoulder follow-through without interrupting leg locomotion
-    this.ikTempEuler.set(torsoPitch * 0.45, torsoYaw * 0.45, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.spineBone.quaternion.multiply(this.ikTempQuat);
-
-    this.ikTempEuler.set(torsoPitch * 0.55, torsoYaw * 0.55, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.chestBone.quaternion.multiply(this.ikTempQuat);
+    this.applyRigSpaceRotationDelta(this.spineBone, 'Spine', torsoPitch * 0.45, torsoYaw * 0.45, 0);
+    this.applyRigSpaceRotationDelta(this.chestBone, 'Chest', torsoPitch * 0.55, torsoYaw * 0.55, 0);
 
     updateWorldMatrixChain(null, this.chestBone);
     this.chestBone.getWorldPosition(this.ikChestPos);
@@ -2736,7 +3097,7 @@ export class PlayerVisuals implements Subsystem {
     } else {
       this.rigPivot.getWorldQuaternion(this.ikRigQuat);
     }
-    const totalScale = this.modelScale * (this.modelGroup ? this.modelGroup.scale.y : 1);
+    const totalScale = this.getEffectiveTotalScale();
 
     // Right deploying hand thrusting forward
     this.ikTempVec.set(rx * totalScale, ry * totalScale, rz * totalScale).applyQuaternion(this.ikRigQuat);
@@ -2750,13 +3111,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikTempEuler);
     this.ikRightHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.triggerShoulderBone,
-        shoulderRestQuat: this.triggerShoulderRestQuat,
-        upperArm: this.triggerUpperArmBone,
-        forearm: this.triggerForearmBone,
-        hand: this.triggerHandBone,
-      },
+      bones: this.buildTriggerArmBones(),
       targetWristWorldPos: this.ikRightWristPos,
       targetHandWorldQuat: this.ikRightHandQuat,
       elbowPoleWorldDir: this.ikRightPoleDir,
@@ -2779,13 +3134,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikTempEuler);
     this.ikLeftHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.supportShoulderBone,
-        shoulderRestQuat: this.supportShoulderRestQuat,
-        upperArm: this.supportUpperArmBone,
-        forearm: this.supportForearmBone,
-        hand: this.supportHandBone,
-      },
+      bones: this.buildSupportArmBones(),
       targetWristWorldPos: this.ikLeftWristPos,
       targetHandWorldQuat: this.ikLeftHandQuat,
       elbowPoleWorldDir: this.ikLeftPoleDir,
@@ -3097,31 +3446,53 @@ export class PlayerVisuals implements Subsystem {
     const leftTargetW = rawLeftTargetW * leftSwitchScale;
     this.smoothedLeftIkWeight = damp(this.smoothedLeftIkWeight, leftTargetW, 18, delta);
 
-    // 1. Additive tactical upper-torso blading + forward firing lean + recoil absorption
+    // 1. Additive tactical upper-torso blading + forward firing lean + vertical aim pitch + recoil absorption
     // Skip local-Y torso blading while prone (when Hips are horizontal, local Y rolls torso/head off-axis)
+    const rawAimPitch =
+      !isProneStance &&
+      stance !== 'lobby' &&
+      snapshot.isAlive &&
+      typeof snapshot.aimPitch === 'number' &&
+      Number.isFinite(snapshot.aimPitch)
+        ? clamp(snapshot.aimPitch, -0.82, 0.82)
+        : 0;
+    const isActivelyAimedPose =
+      armedW > 0.15 &&
+      (snapshot.isAiming || isShooting || stance === 'idle' || stance === 'walk' || stance === 'crouch');
+    const targetAimPitch = isActivelyAimedPose ? rawAimPitch : 0;
+    this.smoothedAimPitch = damp(this.smoothedAimPitch, targetAimPitch, 22, delta);
+    const aimPitchRad = this.smoothedAimPitch;
+
     const torsoYaw = isProneStance ? 0 : this.smoothedTorsoYaw * armedW;
     const torsoExtendLean = isProneStance ? 0 : shootExt * 0.03;
-    const torsoPitch = (isProneStance ? -recoil * 0.028 : this.smoothedTorsoPitch + torsoExtendLean - recoil * torsoKick) * armedW;
+    const baseTorsoPitch =
+      (isProneStance
+        ? -recoil * 0.028
+        : this.smoothedTorsoPitch + torsoExtendLean - recoil * torsoKick) * armedW;
+    const torsoPitch = baseTorsoPitch + aimPitchRad * 0.34 * armedW;
 
-    this.ikTempEuler.set(torsoPitch * 0.45, torsoYaw * 0.45, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.spineBone.quaternion.multiply(this.ikTempQuat);
+    this.applyRigSpaceRotationDelta(this.spineBone, 'Spine', torsoPitch * 0.45, torsoYaw * 0.45, 0);
+    this.applyRigSpaceRotationDelta(this.chestBone, 'Chest', torsoPitch * 0.55, torsoYaw * 0.55, 0);
 
-    this.ikTempEuler.set(torsoPitch * 0.55, torsoYaw * 0.55, 0, 'YXZ');
-    this.ikTempQuat.setFromEuler(this.ikTempEuler);
-    this.chestBone.quaternion.multiply(this.ikTempQuat);
-
-    // Counter-rotate neck & head so operator always looks straight downrange without roll/twist
+    // Counter-rotate neck & head against recoil/blading while tilting smoothly with aim pitch
     const lobbyLook = stance === 'lobby' ? Math.sin(elapsed * 0.72) * 0.055 : 0;
     if (this.neckBone) {
-      this.ikTempEuler.set(-torsoPitch * 0.35, -torsoYaw * 0.35 + lobbyLook * 0.35, 0, 'YXZ');
-      this.ikTempQuat.setFromEuler(this.ikTempEuler);
-      this.neckBone.quaternion.multiply(this.ikTempQuat);
+      this.applyRigSpaceRotationDelta(
+        this.neckBone,
+        'Neck',
+        -baseTorsoPitch * 0.35 + aimPitchRad * 0.18 * armedW,
+        -torsoYaw * 0.35 + lobbyLook * 0.35,
+        0,
+      );
     }
     if (this.headBone) {
-      this.ikTempEuler.set(-torsoPitch * 0.65, -torsoYaw * 0.65 + lobbyLook * 0.65, 0, 'YXZ');
-      this.ikTempQuat.setFromEuler(this.ikTempEuler);
-      this.headBone.quaternion.multiply(this.ikTempQuat);
+      this.applyRigSpaceRotationDelta(
+        this.headBone,
+        'Head',
+        -baseTorsoPitch * 0.65 + aimPitchRad * 0.32 * armedW,
+        -torsoYaw * 0.65 + lobbyLook * 0.65,
+        0,
+      );
     }
 
     // Update world matrices linearly to chest before solving IK
@@ -3135,7 +3506,10 @@ export class PlayerVisuals implements Subsystem {
       this.rigPivot.getWorldQuaternion(this.ikRigQuat);
     }
 
-    const totalScale = this.modelScale * (this.modelGroup ? this.modelGroup.scale.y : 1);
+    const totalScale = this.getEffectiveTotalScale();
+    const swayMult = this.weaponSwayMult;
+    const actionMap = this.glbBodyInstance ? this.glbBodyActions : this.actions;
+    const curActiveAction = this.glbBodyInstance ? this.glbBodyActiveAction : this.activeAction;
 
     // 2. Natural breathing / stride motion + forward firing extension + per-shot recoil kick
     let bobX = extInwardX * shootExt;
@@ -3146,65 +3520,71 @@ export class PlayerVisuals implements Subsystem {
     let bobRoll = recoil * kickRoll * this.recoilAlternator;
     const horizSpeed = Math.hypot(snapshot.velocity.x, snapshot.velocity.z);
     if (stance === 'lobby') {
-      bobY += Math.sin(elapsed * 1.85) * 0.009;
-      bobYaw += Math.sin(elapsed * 0.92) * 0.016;
-      bobRoll += Math.cos(elapsed * 0.92) * 0.012;
+      bobY += Math.sin(elapsed * 1.85) * 0.009 * swayMult;
+      bobYaw += Math.sin(elapsed * 0.92) * 0.016 * swayMult;
+      bobRoll += Math.cos(elapsed * 0.92) * 0.012 * swayMult;
     } else if (stance === 'idle') {
-      bobY += Math.sin(elapsed * 2.1) * 0.005;
+      bobY += Math.sin(elapsed * 2.1) * 0.005 * swayMult;
     } else if (stance === 'crouch') {
       if (baseState === 'CrouchWalk' || horizSpeed > 0.22) {
-        const crouchAct = this.actions.get('CrouchWalk');
+        const crouchAct = actionMap.get('CrouchWalk');
+        const crouchDur = Math.max(0.1, crouchAct?.getClip().duration || 0.92);
         const cTime = crouchAct ? crouchAct.time : elapsed;
-        const phase = (cTime / 0.92) * Math.PI * 2;
-        bobY += Math.cos(phase * 2) * 0.006;
-        bobX += Math.sin(phase) * 0.006;
-        bobYaw += Math.sin(phase) * 0.011;
+        const phase = (cTime / crouchDur) * Math.PI * 2;
+        bobY += Math.cos(phase * 2) * 0.006 * swayMult;
+        bobX += Math.sin(phase) * 0.006 * swayMult;
+        bobYaw += Math.sin(phase) * 0.011 * swayMult;
       } else {
-        bobY += Math.sin(elapsed * 2.1) * 0.004;
+        bobY += Math.sin(elapsed * 2.1) * 0.004 * swayMult;
       }
     } else if (stance === 'prone') {
       if (horizSpeed > 0.16 && baseState === 'ProneMove') {
-        const pTime = this.activeAction ? this.activeAction.time : elapsed;
+        const pTime = curActiveAction ? curActiveAction.time : elapsed;
         const phase = (pTime / 0.96) * Math.PI * 2;
-        bobX += Math.sin(phase) * 0.01;
-        bobY += Math.abs(Math.sin(phase)) * 0.008;
-        bobRoll += Math.sin(phase) * 0.025;
+        bobX += Math.sin(phase) * 0.01 * swayMult;
+        bobY += Math.abs(Math.sin(phase)) * 0.008 * swayMult;
+        bobRoll += Math.sin(phase) * 0.025 * swayMult;
       } else {
-        bobY += Math.sin(elapsed * 1.8) * 0.003;
+        bobY += Math.sin(elapsed * 1.8) * 0.003 * swayMult;
       }
     } else if (stance === 'walk') {
-      const walkAct = this.actions.get('Walk');
+      const walkAct = actionMap.get('Walk');
+      const walkDur = Math.max(0.1, walkAct?.getClip().duration || 0.88);
       const wTime = walkAct ? walkAct.time : elapsed;
-      const phase = (wTime / 0.88) * Math.PI * 2;
-      bobY += Math.cos(phase * 2) * 0.009;
-      bobX += Math.sin(phase) * 0.009;
-      bobYaw += Math.sin(phase) * 0.016;
+      const phase = (wTime / walkDur) * Math.PI * 2;
+      bobY += Math.cos(phase * 2) * 0.009 * swayMult;
+      bobX += Math.sin(phase) * 0.009 * swayMult;
+      bobYaw += Math.sin(phase) * 0.016 * swayMult;
     } else if (stance === 'run') {
-      const runAct = this.actions.get('Run');
+      const runAct = actionMap.get('Run');
+      const runDur = Math.max(0.1, runAct?.getClip().duration || 0.56);
       const rTime = runAct ? runAct.time : elapsed;
-      const phase = (rTime / 0.56) * Math.PI * 2;
-      bobY += Math.cos(phase * 2) * 0.014;
-      bobX += Math.sin(phase) * 0.018;
-      bobYaw += Math.sin(phase) * 0.028;
-      bobRoll += Math.cos(phase) * 0.022;
+      const phase = (rTime / runDur) * Math.PI * 2;
+      bobY += Math.cos(phase * 2) * 0.014 * swayMult;
+      bobX += Math.sin(phase) * 0.018 * swayMult;
+      bobYaw += Math.sin(phase) * 0.028 * swayMult;
+      bobRoll += Math.cos(phase) * 0.022 * swayMult;
     } else if (stance === 'aim' || stance === 'crouch_aim' || stance === 'prone_aim') {
       if (horizSpeed > 0.35 || baseState === 'CrouchWalk') {
-        // Gentle aim-walk stabilization sway while legs walk/crouch-walk underneath
         const isCrouchWalk = baseState === 'CrouchWalk' || stance === 'crouch_aim';
-        const gaitAct = this.actions.get(isCrouchWalk ? 'CrouchWalk' : 'Walk');
-        const gaitDur = isCrouchWalk ? 0.92 : 0.88;
+        const gaitAct = actionMap.get(isCrouchWalk ? 'CrouchWalk' : 'Walk');
+        const gaitDur = Math.max(0.1, gaitAct?.getClip().duration || (isCrouchWalk ? 0.92 : 0.88));
         const gTime = gaitAct ? gaitAct.time : elapsed;
         const phase = (gTime / gaitDur) * Math.PI * 2;
-        bobY += Math.cos(phase * 2) * (isCrouchWalk ? 0.0028 : 0.004);
-        bobX += Math.sin(phase) * (isCrouchWalk ? 0.0028 : 0.004);
+        bobY += Math.cos(phase * 2) * (isCrouchWalk ? 0.0028 : 0.004) * swayMult;
+        bobX += Math.sin(phase) * (isCrouchWalk ? 0.0028 : 0.004) * swayMult;
       } else {
-        bobY += Math.sin(elapsed * 2.0) * 0.0016;
+        bobY += Math.sin(elapsed * 2.0) * 0.0016 * swayMult;
       }
     }
 
     // Desired Weapon World Quaternion & Right-Trigger-Palm World Position
     // Blend smoothly toward over-shoulder back sling trajectory during Stage 1/2 weapon switching
-    const drawRotX = this.smoothedStanceRot.x + bobPitch + (-1.08 - this.smoothedStanceRot.x) * switchReachBlend;
+    const drawRotX =
+      this.smoothedStanceRot.x +
+      aimPitchRad * (1 - switchReachBlend) +
+      bobPitch +
+      (-1.08 - this.smoothedStanceRot.x) * switchReachBlend;
     const drawRotY = this.smoothedStanceRot.y + bobYaw + (0.28 - this.smoothedStanceRot.y) * switchReachBlend;
     const drawRotZ = this.smoothedStanceRot.z + bobRoll + (-0.36 - this.smoothedStanceRot.z) * switchReachBlend;
 
@@ -3212,8 +3592,9 @@ export class PlayerVisuals implements Subsystem {
     this.ikStanceQuat.setFromEuler(this.ikStanceEuler);
     this.ikDesiredWeaponQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
 
+    const pitchArmLiftY = -Math.sin(aimPitchRad) * 0.14 * (1 - switchReachBlend) * armedW;
     const basePalmX = this.smoothedStancePos.x + bobX;
-    const basePalmY = this.smoothedStancePos.y + bobY + recoil * kickUpY;
+    const basePalmY = this.smoothedStancePos.y + bobY + recoil * kickUpY + pitchArmLiftY;
     const basePalmZ = this.smoothedStancePos.z + bobZ;
     const holsterReachX = -0.095;
     const holsterReachY = 0.255;
@@ -3234,19 +3615,21 @@ export class PlayerVisuals implements Subsystem {
       }
     }
 
-    // Convert desired weapon orientation -> TriggerHand (-X chain) world orientation
-    this.ikSocketQuatInv.copy(this.weaponSocket.quaternion).invert();
+    // Convert desired weapon orientation -> TriggerHand (-X chain) R6-convention world orientation
+    // Note: weaponSocketBaseQuat already isolates R6 mount rotation from GLB rightHandSocketLocalQuat!
+    this.ikSocketQuatInv.copy(this.weaponSocketBaseQuat).invert();
     this.ikRightHandQuat.copy(this.ikDesiredWeaponQuat).multiply(this.ikSocketQuatInv);
 
+    const handPalmScale = this.glbRigData ? this.glbRigData.rightHandPalmScale : 1;
     computeWristPosFromPalmTarget(
       this.ikRightPalmPos,
       this.ikRightHandQuat,
       RIGHT_HAND_PALM_LOCAL,
       this.ikRightWristPos,
-      totalScale,
+      totalScale * handPalmScale,
     );
 
-    // 3. Solve Anatomical RIGHT Arm 2-Bone IK (-X chain, dominant trigger hand)
+    // 3. Solve Anatomical RIGHT Arm 2-Bone IK (dominant trigger hand)
     if (isProneStance) {
       this.ikRightPoleDir.set(-0.88, -0.45, 0.16).applyQuaternion(this.ikRigQuat);
     } else if (isCrouchStance) {
@@ -3255,13 +3638,7 @@ export class PlayerVisuals implements Subsystem {
       this.ikRightPoleDir.set(-0.84, -0.42, -0.35).applyQuaternion(this.ikRigQuat);
     }
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.triggerShoulderBone,
-        shoulderRestQuat: this.triggerShoulderRestQuat,
-        upperArm: this.triggerUpperArmBone,
-        forearm: this.triggerForearmBone,
-        hand: this.triggerHandBone,
-      },
+      bones: this.buildTriggerArmBones(),
       targetWristWorldPos: this.ikRightWristPos,
       targetHandWorldQuat: this.ikRightHandQuat,
       elbowPoleWorldDir: this.ikRightPoleDir,
@@ -3356,10 +3733,10 @@ export class PlayerVisuals implements Subsystem {
       this.ikLeftHandQuat,
       LEFT_HAND_PALM_LOCAL,
       this.ikLeftWristPos,
-      totalScale,
+      totalScale * handPalmScale,
     );
 
-    // 5. Solve Anatomical LEFT Arm 2-Bone IK (+X chain, support hand)
+    // 5. Solve Anatomical LEFT Arm 2-Bone IK (support hand)
     if (isProneStance) {
       this.ikLeftPoleDir.set(0.78, -0.58, 0.22).applyQuaternion(this.ikRigQuat);
     } else if (isCrouchStance) {
@@ -3368,13 +3745,7 @@ export class PlayerVisuals implements Subsystem {
       this.ikLeftPoleDir.set(0.56, -0.64, -0.52).applyQuaternion(this.ikRigQuat);
     }
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.supportShoulderBone,
-        shoulderRestQuat: this.supportShoulderRestQuat,
-        upperArm: this.supportUpperArmBone,
-        forearm: this.supportForearmBone,
-        hand: this.supportHandBone,
-      },
+      bones: this.buildSupportArmBones(),
       targetWristWorldPos: this.ikLeftWristPos,
       targetHandWorldQuat: this.ikLeftHandQuat,
       elbowPoleWorldDir: this.ikLeftPoleDir,
@@ -3418,13 +3789,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikRightHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
 
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.triggerShoulderBone,
-        shoulderRestQuat: this.triggerShoulderRestQuat,
-        upperArm: this.triggerUpperArmBone,
-        forearm: this.triggerForearmBone,
-        hand: this.triggerHandBone,
-      },
+      bones: this.buildTriggerArmBones(),
       targetWristWorldPos: this.ikRightWristPos,
       targetHandWorldQuat: this.ikRightHandQuat,
       elbowPoleWorldDir: this.ikRightPoleDir,
@@ -3440,13 +3805,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikLeftHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
 
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.supportShoulderBone,
-        shoulderRestQuat: this.supportShoulderRestQuat,
-        upperArm: this.supportUpperArmBone,
-        forearm: this.supportForearmBone,
-        hand: this.supportHandBone,
-      },
+      bones: this.buildSupportArmBones(),
       targetWristWorldPos: this.ikLeftWristPos,
       targetHandWorldQuat: this.ikLeftHandQuat,
       elbowPoleWorldDir: this.ikLeftPoleDir,
@@ -3489,13 +3848,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikRightHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
 
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.triggerShoulderBone,
-        shoulderRestQuat: this.triggerShoulderRestQuat,
-        upperArm: this.triggerUpperArmBone,
-        forearm: this.triggerForearmBone,
-        hand: this.triggerHandBone,
-      },
+      bones: this.buildTriggerArmBones(),
       targetWristWorldPos: this.ikRightWristPos,
       targetHandWorldQuat: this.ikRightHandQuat,
       elbowPoleWorldDir: this.ikRightPoleDir,
@@ -3512,13 +3865,7 @@ export class PlayerVisuals implements Subsystem {
     this.ikLeftHandQuat.copy(this.ikRigQuat).multiply(this.ikStanceQuat);
 
     solveTwoBoneArmIK({
-      bones: {
-        shoulder: this.supportShoulderBone,
-        shoulderRestQuat: this.supportShoulderRestQuat,
-        upperArm: this.supportUpperArmBone,
-        forearm: this.supportForearmBone,
-        hand: this.supportHandBone,
-      },
+      bones: this.buildSupportArmBones(),
       targetWristWorldPos: this.ikLeftWristPos,
       targetHandWorldQuat: this.ikLeftHandQuat,
       elbowPoleWorldDir: this.ikLeftPoleDir,
@@ -3543,7 +3890,8 @@ export class PlayerVisuals implements Subsystem {
   } {
     this.root.updateMatrixWorld(true);
     const profile = getWeaponGripProfile(this.equippedWeaponId);
-    const totalScale = this.modelScale * (this.modelGroup ? this.modelGroup.scale.y : 1);
+    const totalScale = this.getEffectiveTotalScale();
+    const handPalmScale = this.glbRigData ? this.glbRigData.rightHandPalmScale : 1;
 
     let rightDist = 0;
     let leftDist = 0;
@@ -3560,9 +3908,16 @@ export class PlayerVisuals implements Subsystem {
     };
 
     if (this.attachedWeaponInstance && this.triggerHandBone) {
-      const rPalm = RIGHT_HAND_PALM_LOCAL.clone()
-        .multiplyScalar(totalScale)
-        .applyMatrix4(this.triggerHandBone.matrixWorld);
+      const rPalmLocal = RIGHT_HAND_PALM_LOCAL.clone().multiplyScalar(handPalmScale);
+      if (this.glbRigData?.hasRightHandBone) {
+        const invScale = 1 / Math.max(0.0005, this.glbRigData.rightHandWorldScale);
+        rPalmLocal
+          .applyQuaternion(this.glbRigData.rightHandSocketLocalQuat)
+          .multiplyScalar(invScale);
+      } else {
+        rPalmLocal.multiplyScalar(totalScale);
+      }
+      const rPalm = rPalmLocal.applyMatrix4(this.triggerHandBone.matrixWorld);
       const rGrip = new THREE.Vector3(...profile.rightGripLocal).applyMatrix4(
         this.attachedWeaponInstance.matrixWorld,
       );
@@ -3574,9 +3929,15 @@ export class PlayerVisuals implements Subsystem {
     }
 
     if (this.attachedWeaponInstance && this.supportHandBone && profile.twoHanded) {
-      const lPalm = LEFT_HAND_PALM_LOCAL.clone()
-        .multiplyScalar(totalScale)
-        .applyMatrix4(this.supportHandBone.matrixWorld);
+      const lPalmLocal = LEFT_HAND_PALM_LOCAL.clone().multiplyScalar(handPalmScale);
+      if (this.glbRigData?.hasFullArmIK && this.glbRigData.restOffsets.LeftHand) {
+        const invLeftScale = 1 / Math.max(0.0005, this.glbRigData.rightHandWorldScale);
+        const leftSocketLocalQuat = this.glbRigData.restOffsets.LeftHand.clone().invert();
+        lPalmLocal.applyQuaternion(leftSocketLocalQuat).multiplyScalar(invLeftScale);
+      } else {
+        lPalmLocal.multiplyScalar(totalScale);
+      }
+      const lPalm = lPalmLocal.applyMatrix4(this.supportHandBone.matrixWorld);
       const [lgx, lgy, lgz] = profile.leftGripLocal;
       const [ox, oy, oz] = profile.leftSurfaceOffset;
       const lGrip = new THREE.Vector3(lgx + ox, lgy + oy, lgz + oz).applyMatrix4(
@@ -3664,80 +4025,60 @@ export class PlayerVisuals implements Subsystem {
             this.pendingTargetBackMeshes,
             this.pendingTargetWeaponId,
           );
-          this.switchAnimDuration = this.pendingTargetHandMesh ? 0.16 : 0.12;
+          this.switchAnimDuration = this.pendingTargetHandMesh
+            ? clamp(this.weaponSwitchTimeSec * 0.52, 0.09, 0.26)
+            : 0.12;
           this.switchAnimTimer = this.switchAnimDuration;
           this.switchStage = 2;
         } else {
           this.switchStage = 0;
-          this.weaponSocket.rotation.copy(this.weaponSocketBaseEuler);
+          if (this.glbBodyInstance && this.glbRigData?.hasRightHandBone) {
+            this.weaponSocket.quaternion
+              .copy(this.glbRigData.rightHandSocketLocalQuat)
+              .multiply(this.weaponSocketBaseQuat);
+          } else if (!this.glbBodyInstance) {
+            this.weaponSocket.quaternion.copy(this.weaponSocketBaseQuat);
+          }
         }
       }
     }
 
     const baseState = this.updateLocomotionAndOverlayMixer(snapshot, delta);
 
-    if (this.glbBodyInstance) {
-      if (this.glbBodyMixer) {
-        const wantClipKey =
-          baseState === 'Run'
-            ? 'run'
-            : baseState === 'Walk'
-              ? 'walk'
-              : baseState === 'Jump' || baseState === 'Fall'
-                ? 'jump'
-                : 'idle';
-        let nextAction: THREE.AnimationAction | undefined;
-        for (const [clipName, act] of this.glbBodyActions.entries()) {
-          if (clipName.includes(wantClipKey)) {
-            nextAction = act;
-            break;
-          }
-        }
-        if (nextAction && nextAction !== this.glbBodyActiveAction) {
-          nextAction.reset().play();
-          if (this.glbBodyActiveAction) {
-            nextAction.crossFadeFrom(this.glbBodyActiveAction, 0.16, false);
-          }
-          this.glbBodyActiveAction = nextAction;
-        }
-        this.glbBodyMixer.update(delta);
-      } else {
-        // Subtle procedural locomotion fallback for static/rigless GLB character models
-        if (baseState === 'Walk' || baseState === 'Run') {
-          const freq = baseState === 'Run' ? 11.5 : 8.0;
-          this.glbBodyGroup.position.y = Math.abs(Math.sin(elapsed * freq)) * 0.045;
-          this.glbBodyGroup.rotation.x = damp(this.glbBodyGroup.rotation.x, baseState === 'Run' ? 0.1 : 0.05, 10, delta);
-        } else {
-          this.glbBodyGroup.position.y = Math.sin(elapsed * 2.1) * 0.012;
-          this.glbBodyGroup.rotation.x = damp(this.glbBodyGroup.rotation.x, 0, 10, delta);
-        }
-      }
-      this.contactShadowMesh.visible = baseState !== 'Skydive' && baseState !== 'Death';
-      if (this.contactShadowMesh.visible) {
-        const sScale = (baseState === 'Parachute' ? 0.55 : 1.0) * this.modelScale;
-        this.contactShadowMesh.scale.setScalar(sScale);
-      }
-      return;
-    }
-
+    const activeMixer = this.glbBodyInstance ? this.glbBodyMixer : this.mixer;
     let poseUpdatedThisFrame = true;
-    if (this.mixer) {
+    if (activeMixer) {
       if (reducedDetail) {
         this.lodAccumDelta += delta;
         this.lodFrameCounter = (this.lodFrameCounter + 1) % 3;
         if (this.lodFrameCounter === 0) {
-          this.mixer.update(this.lodAccumDelta);
+          activeMixer.update(this.lodAccumDelta);
           this.lodAccumDelta = 0;
         } else {
           poseUpdatedThisFrame = false;
         }
       } else {
         if (this.lodAccumDelta > 0) {
-          this.mixer.update(delta + this.lodAccumDelta);
+          activeMixer.update(delta + this.lodAccumDelta);
           this.lodAccumDelta = 0;
         } else {
-          this.mixer.update(delta);
+          activeMixer.update(delta);
         }
+      }
+    } else if (this.glbBodyInstance) {
+      // Subtle procedural locomotion fallback for static/rigless GLB character models without any skeleton/clips
+      if (baseState === 'Walk' || baseState === 'Run') {
+        const freq = baseState === 'Run' ? 11.5 : 8.0;
+        this.glbBodyGroup.position.y = Math.abs(Math.sin(elapsed * freq)) * 0.045;
+        this.glbBodyGroup.rotation.x = damp(
+          this.glbBodyGroup.rotation.x,
+          baseState === 'Run' ? 0.1 : 0.05,
+          10,
+          delta,
+        );
+      } else {
+        this.glbBodyGroup.position.y = Math.sin(elapsed * 2.1) * 0.012;
+        this.glbBodyGroup.rotation.x = damp(this.glbBodyGroup.rotation.x, 0, 10, delta);
       }
     }
 
@@ -3763,11 +4104,23 @@ export class PlayerVisuals implements Subsystem {
       this.rigPivot.position.y = damp(this.rigPivot.position.y, targetRigY, 14, delta);
     }
 
+    // If GLB has no full humanoid IK skeleton, still keep contact shadow synced and return cleanly
+    if (this.glbBodyInstance && !this.glbRigData?.hasFullArmIK) {
+      this.contactShadowMesh.visible = baseState !== 'Skydive' && baseState !== 'Death';
+      if (this.contactShadowMesh.visible) {
+        const sScale = (baseState === 'Parachute' ? 0.55 : 1.0) * this.modelScale;
+        this.contactShadowMesh.scale.setScalar(sScale);
+      }
+      return;
+    }
+
     // Solve anatomical Leg IK + ground/slope/stair contact BEFORE upper-body & arm IK so spine/chest move naturally with pelvis
     const isEmoting = Boolean(snapshot.activeEmoteId) && snapshot.isAlive && baseState !== 'Death';
     const crouchEligible = Boolean(snapshot.isCrouching) && !isProne && snapshot.isGrounded && !isEmoting;
     this.smoothedCrouchAmount = damp(this.smoothedCrouchAmount, crouchEligible ? 1 : 0, 14, delta);
+    const canLegIk = this.glbBodyInstance ? Boolean(this.glbRigData?.hasFullLegIK) : true;
     const legIkEligible =
+      canLegIk &&
       snapshot.isAlive &&
       snapshot.isGrounded &&
       !snapshot.isSwimming &&
@@ -3801,6 +4154,7 @@ export class PlayerVisuals implements Subsystem {
     ) {
       this.root.getWorldPosition(this.ikTempVec);
       this.rigPivot.getWorldQuaternion(this.ikRigQuat);
+      const glbRest = this.glbRigData;
       solveGroundedLegIK({
         bones: {
           hips: this.hipsBone,
@@ -3810,6 +4164,13 @@ export class PlayerVisuals implements Subsystem {
           rightThigh: this.rightThighBone,
           rightShin: this.rightShinBone,
           rightFoot: this.rightFootBone,
+          leftThighRestOffsetQuat: glbRest?.restOffsets.LeftThigh ?? null,
+          leftShinRestOffsetQuat: glbRest?.restOffsets.LeftShin ?? null,
+          leftFootRestOffsetQuat: glbRest?.restOffsets.LeftFoot ?? null,
+          rightThighRestOffsetQuat: glbRest?.restOffsets.RightThigh ?? null,
+          rightShinRestOffsetQuat: glbRest?.restOffsets.RightShin ?? null,
+          rightFootRestOffsetQuat: glbRest?.restOffsets.RightFoot ?? null,
+          hipsRestY: glbRest?.hipsRestWorldY,
         },
         rootWorldPos: this.ikTempVec,
         rigWorldQuat: this.ikRigQuat,
@@ -3866,6 +4227,44 @@ export class PlayerVisuals implements Subsystem {
       return;
     }
 
+    const lobbyLook = snapshot.isLobby && baseState === 'Idle' ? Math.sin(elapsed * 0.72) * 0.055 : 0;
+    const isMovingOrAir =
+      baseState === 'Walk' ||
+      baseState === 'Run' ||
+      baseState === 'Jump' ||
+      baseState === 'Fall' ||
+      baseState === 'Land' ||
+      baseState === 'CrouchWalk';
+
+    if (this.glbRigData) {
+      const headOffset = this.glbRigData.restOffsets.Head;
+      if (!headOffset || !this.headBone.parent) return;
+      updateWorldMatrixChain(null, this.headBone);
+      this.rigPivot.getWorldQuaternion(this.ikRigQuat);
+      this.headBone.getWorldQuaternion(this.headStabFullQuat);
+      this.ikDeltaScratchQuat.copy(headOffset).invert();
+      this.headStabFullQuat.multiply(this.ikDeltaScratchQuat);
+      this.headStabUpperQuat.copy(this.ikRigQuat).invert().multiply(this.headStabFullQuat);
+      this.headStabEuler.setFromQuaternion(this.headStabUpperQuat, 'YXZ');
+
+      if (isProne) {
+        this.headStabEuler.x = clamp(this.headStabEuler.x, -0.1, 0.3);
+        this.headStabEuler.y = 0;
+      } else {
+        this.headStabEuler.x = clamp(this.headStabEuler.x, -0.22, 0.22);
+        this.headStabEuler.y = isMovingOrAir
+          ? 0
+          : clamp(this.headStabEuler.y, -0.08 + lobbyLook, 0.08 + lobbyLook);
+      }
+      this.headStabEuler.z = 0;
+
+      this.headStabFullQuat.setFromEuler(this.headStabEuler);
+      this.headStabFullQuat.premultiply(this.ikRigQuat).multiply(headOffset);
+      this.headBone.parent.getWorldQuaternion(this.headStabUpperQuat);
+      this.headBone.quaternion.copy(this.headStabUpperQuat).invert().multiply(this.headStabFullQuat);
+      return;
+    }
+
     if (isProne) {
       // Keep neck and head cleanly aligned in the body's forward sagittal plane while lying prone
       if (this.neckBone) {
@@ -3905,15 +4304,6 @@ export class PlayerVisuals implements Subsystem {
     }
     this.headStabFullQuat.copy(this.headStabUpperQuat).multiply(this.headBone.quaternion);
     this.headStabEuler.setFromQuaternion(this.headStabFullQuat, 'YXZ');
-
-    const lobbyLook = snapshot.isLobby && baseState === 'Idle' ? Math.sin(elapsed * 0.72) * 0.055 : 0;
-    const isMovingOrAir =
-      baseState === 'Walk' ||
-      baseState === 'Run' ||
-      baseState === 'Jump' ||
-      baseState === 'Fall' ||
-      baseState === 'Land' ||
-      baseState === 'CrouchWalk';
 
     this.headStabEuler.x = clamp(this.headStabEuler.x, -0.22, 0.22);
     this.headStabEuler.y = isMovingOrAir ? 0 : clamp(this.headStabEuler.y, -0.08 + lobbyLook, 0.08 + lobbyLook);

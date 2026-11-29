@@ -149,6 +149,12 @@ export interface UIManagerCallbacks {
   onStopEmote: () => void;
   onEmoteWheelOpenChange?: (open: boolean) => void;
   onToggleArenaCameraMode: () => void;
+  onToggleArenaCameraPerspective?: () => void;
+  onSwapArenaTpsShoulder?: () => void;
+  onSetArenaCameraPerspective?: (perspective: 'fps' | 'tps') => void;
+  onSetArenaTpsDistance?: (distance: number) => void;
+  onSetArenaTpsHeightOffset?: (heightOffset: number) => void;
+  onSetArenaTpsShoulderSide?: (side: 'right' | 'left') => void;
   onInventoryOpenChange: (open: boolean) => void;
   onFullMapOpenChange?: (open: boolean) => void;
   onSettingsOpenChange?: (open: boolean) => void;
@@ -743,6 +749,44 @@ export class UIManager implements Subsystem {
         onToggleCameraMode: () => {
           this.audioManager.playClick();
           this.callbacks.onToggleArenaCameraMode();
+        },
+        onToggleCameraPerspective: () => {
+          this.audioManager.playClick();
+          this.callbacks.onToggleArenaCameraPerspective?.();
+        },
+        onSwapTpsShoulder: () => {
+          this.audioManager.playClick();
+          this.callbacks.onSwapArenaTpsShoulder?.();
+        },
+        onSetCameraPerspective: (perspective) => {
+          this.audioManager.playClick();
+          if (this.callbacks.onSetArenaCameraPerspective) {
+            this.callbacks.onSetArenaCameraPerspective(perspective);
+          } else {
+            this.settingsManager.update({ controls: { cameraPerspective: perspective } });
+          }
+        },
+        onSetTpsDistance: (distance) => {
+          if (this.callbacks.onSetArenaTpsDistance) {
+            this.callbacks.onSetArenaTpsDistance(distance);
+          } else {
+            this.settingsManager.update({ controls: { tpsDistance: distance } });
+          }
+        },
+        onSetTpsHeightOffset: (heightOffset) => {
+          if (this.callbacks.onSetArenaTpsHeightOffset) {
+            this.callbacks.onSetArenaTpsHeightOffset(heightOffset);
+          } else {
+            this.settingsManager.update({ controls: { tpsHeightOffset: heightOffset } });
+          }
+        },
+        onSetTpsShoulderSide: (side) => {
+          this.audioManager.playClick();
+          if (this.callbacks.onSetArenaTpsShoulderSide) {
+            this.callbacks.onSetArenaTpsShoulderSide(side);
+          } else {
+            this.settingsManager.update({ controls: { tpsShoulderSide: side } });
+          }
         },
         onCycleMap: () => {
           this.audioManager.playClick();

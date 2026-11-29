@@ -524,6 +524,7 @@ export function buildMapZiplines(
         minY: egY,
         maxY: topY + 0.35,
         steppable: false,
+        surface: 'metal',
       });
     }
 

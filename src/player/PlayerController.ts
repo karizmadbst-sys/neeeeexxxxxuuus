@@ -304,7 +304,11 @@ export class PlayerController implements IPlayerController {
     this.movementInput.isAiming = this.aiming;
     this.movementInput.cameraYaw = this.playerCamera.getYaw();
     this.movementInput.aimYaw =
-      this.aiming || this.fireHeld || this.fireJustPressed || this.combatAimHoldTimer > 0
+      this.aiming ||
+      this.fireHeld ||
+      this.fireJustPressed ||
+      this.combatAimHoldTimer > 0 ||
+      this.playerCamera.isFirstPersonCamera()
         ? this.playerCamera.getYaw()
         : undefined;
 

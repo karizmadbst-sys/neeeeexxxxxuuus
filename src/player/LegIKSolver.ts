@@ -44,6 +44,13 @@ export interface LegIKBones {
   rightThigh: THREE.Bone;
   rightShin: THREE.Bone;
   rightFoot: THREE.Bone;
+  leftThighRestOffsetQuat?: THREE.Quaternion | null;
+  leftShinRestOffsetQuat?: THREE.Quaternion | null;
+  leftFootRestOffsetQuat?: THREE.Quaternion | null;
+  rightThighRestOffsetQuat?: THREE.Quaternion | null;
+  rightShinRestOffsetQuat?: THREE.Quaternion | null;
+  rightFootRestOffsetQuat?: THREE.Quaternion | null;
+  hipsRestY?: number;
 }
 
 export interface SolveGroundedLegIKParams {
@@ -77,9 +84,14 @@ function measureFootTarget(
   soleHeight: number,
   worldScale: number,
   groundSampler?: (worldX: number, worldZ: number, refY: number) => number,
+  footRestOffsetQuat?: THREE.Quaternion | null,
 ): FootTargetResult {
   // Read current animated foot world orientation pitch & yaw relative to character forward
   footBone.getWorldQuaternion(Q_FOOT_WORLD);
+  if (footRestOffsetQuat) {
+    Q_DELTA.copy(footRestOffsetQuat).invert();
+    Q_FOOT_WORLD.multiply(Q_DELTA);
+  }
   V_FOOT_FWD.set(0, 0, 1).applyQuaternion(Q_FOOT_WORLD);
   const animPitchRad = THREE.MathUtils.clamp(
     Math.asin(THREE.MathUtils.clamp(-V_FOOT_FWD.y, -0.85, 0.85)),
@@ -200,6 +212,9 @@ function solveSingleLeg(
   footYawDeltaRad: number,
   footPitchRad: number,
   weight: number,
+  thighRestOffset?: THREE.Quaternion | null,
+  shinRestOffset?: THREE.Quaternion | null,
+  footRestOffset?: THREE.Quaternion | null,
 ): void {
   const parentObj = thigh.parent;
   if (!parentObj) return;
@@ -278,6 +293,9 @@ function solveSingleLeg(
   V_X.crossVectors(V_Y, V_Z).normalize();
   M_BASIS.makeBasis(V_X, V_Y, V_Z);
   Q_THIGH_WORLD.setFromRotationMatrix(M_BASIS);
+  if (thighRestOffset) {
+    Q_THIGH_WORLD.multiply(thighRestOffset);
+  }
 
   Q_SOLVED_LOCAL.copy(Q_PARENT_INV).multiply(Q_THIGH_WORLD);
   if (weight < 0.999) {
@@ -291,37 +309,53 @@ function solveSingleLeg(
   // Solve Shin rotation cleanly in Thigh's local space
   thigh.getWorldQuaternion(Q_THIGH_WORLD);
   Q_THIGH_INV.copy(Q_THIGH_WORLD).invert();
-  V_SHIN_LOCAL_DIR.copy(V_SHIN_DIR).applyQuaternion(Q_THIGH_INV);
-  if (V_SHIN_LOCAL_DIR.lengthSq() < 1e-6) {
-    V_SHIN_LOCAL_DIR.copy(V_REST_DOWN);
-  } else {
-    V_SHIN_LOCAL_DIR.normalize();
-  }
-
-  V_Y.copy(V_SHIN_LOCAL_DIR).negate();
-  V_X.set(1, 0, 0);
-  const xProj = V_X.dot(V_Y);
-  V_X.addScaledVector(V_Y, -xProj);
-  if (V_X.lengthSq() < 1e-4) {
-    V_X.set(0, 0, 1).addScaledVector(V_Y, -V_Y.z);
-  }
-  if (V_X.lengthSq() < 1e-4) {
-    V_X.set(1, 0, 0);
-  } else {
-    V_X.normalize();
-  }
-  V_Z.crossVectors(V_X, V_Y);
-  if (V_Z.lengthSq() < 1e-5) {
-    Q_SOLVED_LOCAL.setFromUnitVectors(V_REST_DOWN, V_SHIN_LOCAL_DIR);
-  } else {
+  if (shinRestOffset) {
+    V_Y.copy(V_SHIN_DIR).negate();
+    V_Z.crossVectors(V_X, V_Y);
+    if (V_Z.lengthSq() < 1e-5) {
+      V_Z.copy(V_BEND_NORMAL);
+      const zp = V_Z.dot(V_Y);
+      V_Z.addScaledVector(V_Y, -zp);
+      if (V_Z.lengthSq() < 1e-5) V_Z.set(0, 0, 1);
+    }
     V_Z.normalize();
     V_X.crossVectors(V_Y, V_Z).normalize();
     M_BASIS.makeBasis(V_X, V_Y, V_Z);
-    Q_SOLVED_LOCAL.setFromRotationMatrix(M_BASIS);
+    Q_SHIN_WORLD.setFromRotationMatrix(M_BASIS).multiply(shinRestOffset);
+    Q_SOLVED_LOCAL.copy(Q_THIGH_INV).multiply(Q_SHIN_WORLD);
+  } else {
+    V_SHIN_LOCAL_DIR.copy(V_SHIN_DIR).applyQuaternion(Q_THIGH_INV);
+    if (V_SHIN_LOCAL_DIR.lengthSq() < 1e-6) {
+      V_SHIN_LOCAL_DIR.copy(V_REST_DOWN);
+    } else {
+      V_SHIN_LOCAL_DIR.normalize();
+    }
 
-    V_CHECK.copy(V_REST_DOWN).applyQuaternion(Q_SOLVED_LOCAL);
-    if (V_CHECK.dot(V_SHIN_LOCAL_DIR) < 0.999) {
+    V_Y.copy(V_SHIN_LOCAL_DIR).negate();
+    V_X.set(1, 0, 0);
+    const xProj = V_X.dot(V_Y);
+    V_X.addScaledVector(V_Y, -xProj);
+    if (V_X.lengthSq() < 1e-4) {
+      V_X.set(0, 0, 1).addScaledVector(V_Y, -V_Y.z);
+    }
+    if (V_X.lengthSq() < 1e-4) {
+      V_X.set(1, 0, 0);
+    } else {
+      V_X.normalize();
+    }
+    V_Z.crossVectors(V_X, V_Y);
+    if (V_Z.lengthSq() < 1e-5) {
       Q_SOLVED_LOCAL.setFromUnitVectors(V_REST_DOWN, V_SHIN_LOCAL_DIR);
+    } else {
+      V_Z.normalize();
+      V_X.crossVectors(V_Y, V_Z).normalize();
+      M_BASIS.makeBasis(V_X, V_Y, V_Z);
+      Q_SOLVED_LOCAL.setFromRotationMatrix(M_BASIS);
+
+      V_CHECK.copy(V_REST_DOWN).applyQuaternion(Q_SOLVED_LOCAL);
+      if (V_CHECK.dot(V_SHIN_LOCAL_DIR) < 0.999) {
+        Q_SOLVED_LOCAL.setFromUnitVectors(V_REST_DOWN, V_SHIN_LOCAL_DIR);
+      }
     }
   }
 
@@ -355,6 +389,9 @@ function solveSingleLeg(
   if (Math.abs(footPitchRad) > 0.001) {
     Q_DELTA.setFromAxisAngle(V_X.set(1, 0, 0), footPitchRad);
     Q_FOOT_WORLD.multiply(Q_DELTA);
+  }
+  if (footRestOffset) {
+    Q_FOOT_WORLD.multiply(footRestOffset);
   }
 
   Q_SOLVED_LOCAL.copy(Q_SHIN_INV).multiply(Q_FOOT_WORLD);
@@ -426,8 +463,11 @@ export function solveGroundedLegIK(params: SolveGroundedLegIKParams): void {
   const crouchT = THREE.MathUtils.clamp(crouchAmount, 0, 1);
   const clipCrouchT = THREE.MathUtils.clamp(crouchClipWeight, 0, 1);
   const residualCrouchDrop = Math.max(0, crouchT - clipCrouchT);
+  const parentScaleY = Math.max(0.005, hipsParent.getWorldScale(V_CHECK).y);
+  const rigHipsBaseY = bones.hipsRestY ?? 0.68;
+  const crouchDropScale = (rigHipsBaseY / 0.68) / parentScaleY;
   if (residualCrouchDrop > 0.001) {
-    hips.position.y -= 0.19 * residualCrouchDrop * w;
+    hips.position.y -= 0.19 * residualCrouchDrop * w * crouchDropScale;
     updateWorldMatrixChain(hipsParent, leftThigh);
     updateWorldMatrixChain(hips, rightThigh);
   }
@@ -440,6 +480,7 @@ export function solveGroundedLegIK(params: SolveGroundedLegIKParams): void {
     soleHeight,
     worldScale,
     groundSampler,
+    bones.leftFootRestOffsetQuat,
   );
   const rightInfo = measureFootTarget(
     V_ANIM_ANKLE_R,
@@ -449,6 +490,7 @@ export function solveGroundedLegIK(params: SolveGroundedLegIKParams): void {
     soleHeight,
     worldScale,
     groundSampler,
+    bones.rightFootRestOffsetQuat,
   );
 
   V_TGT_ANKLE_L.set(V_ANIM_ANKLE_L.x, leftInfo.targetAnkleY, V_ANIM_ANKLE_L.z);
@@ -462,22 +504,24 @@ export function solveGroundedLegIK(params: SolveGroundedLegIKParams): void {
   const maxSafeReach = totalLegLen * 0.990;
   const overReach = Math.max(0, Math.max(needReachL, needReachR) - maxSafeReach);
   if (overReach > 0.001) {
-    const parentScaleY = Math.max(0.1, hipsParent.getWorldScale(V_CHECK).y);
-    const localPelvisDrop = Math.min(0.28, (overReach * 1.08) / parentScaleY);
+    const localPelvisDrop = Math.min(0.28 * crouchDropScale, (overReach * 1.08) / parentScaleY);
     hips.position.y -= localPelvisDrop * w;
     updateRootMatrixWorld(hips);
   }
 
   // Prevent pelvis / thighs from ever dropping dangerously close to ground
-  if (hips.position.y < 0.36) {
-    hips.position.y = 0.36;
+  const minHipsLocalY = (0.36 * (rigHipsBaseY / 0.68)) / parentScaleY;
+  if (hips.position.y < minHipsLocalY) {
+    hips.position.y = minHipsLocalY;
     updateWorldMatrixChain(hipsParent, leftThigh);
     updateWorldMatrixChain(hips, rightThigh);
   }
 
   // Determine anatomical outward sign of each leg from its local X position; widen knees naturally in crouch
-  const leftSign = leftThigh.position.x < 0 ? -1 : 1;
-  const rightSign = rightThigh.position.x < 0 ? -1 : 1;
+  leftThigh.getWorldPosition(V_HIP_POS);
+  rightThigh.getWorldPosition(V_KNEE_POS);
+  const leftSign = V_TO_TARGET.copy(V_HIP_POS).sub(V_KNEE_POS).dot(V_ROOT_RIGHT) >= 0 ? 1 : -1;
+  const rightSign = -leftSign;
   const kneeSpread = THREE.MathUtils.lerp(0.14, 0.28, crouchT);
 
   // Solve Left Leg
@@ -494,6 +538,9 @@ export function solveGroundedLegIK(params: SolveGroundedLegIKParams): void {
     leftInfo.animYawDeltaRad,
     leftInfo.slopePitchRad,
     w,
+    bones.leftThighRestOffsetQuat,
+    bones.leftShinRestOffsetQuat,
+    bones.leftFootRestOffsetQuat,
   );
 
   // Solve Right Leg
@@ -510,5 +557,8 @@ export function solveGroundedLegIK(params: SolveGroundedLegIKParams): void {
     rightInfo.animYawDeltaRad,
     rightInfo.slopePitchRad,
     w,
+    bones.rightThighRestOffsetQuat,
+    bones.rightShinRestOffsetQuat,
+    bones.rightFootRestOffsetQuat,
   );
 }

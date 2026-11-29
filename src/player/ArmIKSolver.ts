@@ -32,12 +32,24 @@ const Q_CUR_LOCAL = new THREE.Quaternion();
 const Q_IDENTITY = new THREE.Quaternion();
 const M_BASIS = new THREE.Matrix4();
 
+const Q_SHOULDER_WORLD = new THREE.Quaternion();
+const Q_SHOULDER_DELTA = new THREE.Quaternion();
+const Q_FORE_R6_WORLD = new THREE.Quaternion();
+const Q_TARGET_GLB_HAND = new THREE.Quaternion();
+const Q_CLAV_SOLVED = new THREE.Quaternion();
+const V_SHOULDER_AXIS = new THREE.Vector3();
+
 export interface TwoBoneArmBones {
   shoulder?: THREE.Bone | null;
   shoulderRestQuat?: THREE.Quaternion | null;
-  upperArm: THREE.Bone;
-  forearm: THREE.Bone;
-  hand: THREE.Bone;
+  upperArm: THREE.Bone | null;
+  forearm: THREE.Bone | null;
+  hand: THREE.Bone | null;
+  /** Optional rest offsets (Q_glb = Q_r6 * restOffset) for non-R6 GLB humanoid skeletons. */
+  upperArmRestOffsetQuat?: THREE.Quaternion | null;
+  forearmRestOffsetQuat?: THREE.Quaternion | null;
+  handRestOffsetQuat?: THREE.Quaternion | null;
+  isLeftArm?: boolean;
 }
 
 export interface SolveArmIKParams {
@@ -58,6 +70,7 @@ export interface SolveArmIKParams {
  * Analytical 2-bone analytical law-of-cosines IK solver for Humanoid arms.
  * Bone rest convention in HumanoidSkeletonClips:
  *   Forearm.position = (0, -L1, 0), Hand.position = (0, -L2, 0).
+ * Supports arbitrary GLB rest bone axes via optional restOffsetQuat fields.
  * Zero allocations per frame.
  */
 export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
@@ -65,7 +78,16 @@ export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
   if (weight <= 0.001) return;
 
   const w = weight >= 0.999 ? 1 : weight;
-  const { shoulder, upperArm, forearm, hand } = bones;
+  const {
+    shoulder,
+    upperArm,
+    forearm,
+    hand,
+    upperArmRestOffsetQuat,
+    forearmRestOffsetQuat,
+    handRestOffsetQuat,
+  } = bones;
+  if (!upperArm || !forearm || !hand) return;
 
   // Dynamic bone segment lengths (automatically honors def.heightScale & rigPivot scale)
   const parentObj = upperArm.parent;
@@ -92,15 +114,27 @@ export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
     if (len > 0.05) {
       V_Y.multiplyScalar(1 / len);
       V_CLAV_TGT_LOCAL.copy(V_Y).applyQuaternion(Q_PARENT_INV);
-      // Slight pitch/yaw protraction toward target (max ~0.24 rad)
-      const isLeft = upperArm.position.x < 0;
+      const isLeft = bones.isLeftArm ?? upperArm.position.x > 0;
       const forwardBias = THREE.MathUtils.clamp(V_CLAV_TGT_LOCAL.z * clavAssist, -0.18, 0.24);
       const liftBias = THREE.MathUtils.clamp(V_CLAV_TGT_LOCAL.y * clavAssist * 0.6, -0.1, 0.16);
       Q_CUR_LOCAL.copy(bones.shoulderRestQuat ?? Q_IDENTITY);
-      Q_DELTA.setFromAxisAngle(V_Z.set(0, 1, 0), isLeft ? forwardBias : -forwardBias);
-      Q_LOCAL_SOLVED.copy(Q_CUR_LOCAL).multiply(Q_DELTA);
-      Q_DELTA.setFromAxisAngle(V_Z.set(0, 0, 1), isLeft ? -liftBias : liftBias);
-      Q_LOCAL_SOLVED.multiply(Q_DELTA);
+      if (upperArmRestOffsetQuat) {
+        // Apply clavicle protraction delta in shoulder.parent frame so arbitrary GLB clavicle axes work
+        Q_SHOULDER_WORLD.copy(Q_PARENT_WORLD).multiply(Q_CUR_LOCAL);
+        Q_DELTA.setFromAxisAngle(V_SHOULDER_AXIS.set(0, 1, 0), isLeft ? -forwardBias : forwardBias);
+        Q_SHOULDER_DELTA.setFromAxisAngle(V_SHOULDER_AXIS.set(0, 0, 1), isLeft ? liftBias : -liftBias);
+        Q_DELTA.multiply(Q_SHOULDER_DELTA);
+        Q_CLAV_SOLVED.copy(Q_PARENT_WORLD)
+          .multiply(Q_DELTA)
+          .multiply(Q_PARENT_INV)
+          .multiply(Q_SHOULDER_WORLD);
+        Q_LOCAL_SOLVED.copy(Q_PARENT_INV).multiply(Q_CLAV_SOLVED);
+      } else {
+        Q_DELTA.setFromAxisAngle(V_Z.set(0, 1, 0), isLeft ? -forwardBias : forwardBias);
+        Q_LOCAL_SOLVED.copy(Q_CUR_LOCAL).multiply(Q_DELTA);
+        Q_DELTA.setFromAxisAngle(V_Z.set(0, 0, 1), isLeft ? liftBias : -liftBias);
+        Q_LOCAL_SOLVED.multiply(Q_DELTA);
+      }
       if (w < 1) {
         shoulder.quaternion.slerpQuaternions(Q_CUR_LOCAL, Q_LOCAL_SOLVED, w);
       } else {
@@ -172,13 +206,10 @@ export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
   }
 
   // Twist-controlled upper-arm orientation:
-  // Bone -Y = V_UPPER_TARGET_DIR, hinge +X = elbow bend axis (V_UPPER_TARGET_DIR x V_FORE_TARGET_DIR)
-  // Wait: rotating forearm by -angle around +X swings (0,-1,0) forward toward (+Z).
-  // Let's compute hinge axis cleanly: cross(V_UPPER_TARGET_DIR, V_FORE_TARGET_DIR) = +X_upper (or -X_upper).
+  // Bone -Y = V_UPPER_TARGET_DIR, hinge +X = elbow bend axis (V_FORE_TARGET_DIR x V_UPPER_TARGET_DIR)
   V_Y.copy(V_UPPER_TARGET_DIR).negate(); // +Y axis of upperArm
   V_X.crossVectors(V_FORE_TARGET_DIR, V_UPPER_TARGET_DIR);
   if (V_X.lengthSq() < 0.00001) {
-    // Nearly straight arm fallback: derive X from cross(V_DIR, V_BEND_NORMAL)
     V_X.crossVectors(V_DIR, V_BEND_NORMAL);
   }
   if (V_X.lengthSq() < 0.00001) {
@@ -196,6 +227,9 @@ export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
   M_BASIS.makeBasis(V_X, V_Y, V_Z);
   Q_UPPER_WORLD.setFromRotationMatrix(M_BASIS);
 
+  if (upperArmRestOffsetQuat) {
+    Q_UPPER_WORLD.multiply(upperArmRestOffsetQuat);
+  }
   Q_LOCAL_SOLVED.copy(Q_PARENT_INV).multiply(Q_UPPER_WORLD);
   if (w < 1) {
     Q_CUR_LOCAL.copy(upperArm.quaternion);
@@ -205,44 +239,59 @@ export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
   }
   updateRootMatrixWorld(upperArm);
 
-  // Solve forearm local rotation cleanly relative to actual upperArm world matrix
+  // Solve forearm rotation cleanly relative to actual upperArm world matrix
   upperArm.getWorldQuaternion(Q_UPPER_WORLD);
   Q_UPPER_WORLD_INV.copy(Q_UPPER_WORLD).invert();
-  V_FORE_LOCAL_TARGET.copy(V_FORE_TARGET_DIR).applyQuaternion(Q_UPPER_WORLD_INV);
-  if (V_FORE_LOCAL_TARGET.lengthSq() < 1e-6) {
-    V_FORE_LOCAL_TARGET.copy(V_REST_AXIS_Y_NEG);
-  } else {
-    V_FORE_LOCAL_TARGET.normalize();
-  }
 
-  // Also keep hand +Z/thumb twist comfortable by building forearm basis from upperArm twist
-  V_Y.copy(V_FORE_LOCAL_TARGET).negate();
-  // Forearm local X stays aligned with upperArm's X hinge axis unless forearm isn't coplanar
-  V_PARENT_DIR.set(1, 0, 0);
-  const xProj = V_PARENT_DIR.dot(V_Y);
-  V_X.copy(V_PARENT_DIR).addScaledVector(V_Y, -xProj);
-  if (V_X.lengthSq() < 0.0001) {
-    V_X.set(0, 0, 1).addScaledVector(V_Y, -V_Y.z);
-  }
-  if (V_X.lengthSq() < 0.0001) {
-    V_X.set(1, 0, 0);
-  } else {
-    V_X.normalize();
-  }
-  V_Z.crossVectors(V_X, V_Y);
-  if (V_Z.lengthSq() < 0.00001) {
-    Q_LOCAL_SOLVED.setFromUnitVectors(V_REST_AXIS_Y_NEG, V_FORE_LOCAL_TARGET);
-  } else {
+  if (forearmRestOffsetQuat) {
+    // Generalized GLB forearm orientation: R6 basis with -Y along V_FORE_TARGET_DIR, then apply forearmRestOffsetQuat
+    V_Y.copy(V_FORE_TARGET_DIR).negate();
+    V_Z.crossVectors(V_X, V_Y);
+    if (V_Z.lengthSq() < 0.00001) {
+      V_Z.copy(V_BEND_NORMAL).negate();
+      const zp = V_Z.dot(V_Y);
+      V_Z.addScaledVector(V_Y, -zp);
+      if (V_Z.lengthSq() < 0.00001) V_Z.set(0, 0, 1);
+    }
     V_Z.normalize();
     V_X.crossVectors(V_Y, V_Z).normalize();
     M_BASIS.makeBasis(V_X, V_Y, V_Z);
-    Q_LOCAL_SOLVED.setFromRotationMatrix(M_BASIS);
+    Q_FORE_R6_WORLD.setFromRotationMatrix(M_BASIS).multiply(forearmRestOffsetQuat);
+    Q_LOCAL_SOLVED.copy(Q_UPPER_WORLD_INV).multiply(Q_FORE_R6_WORLD);
+  } else {
+    V_FORE_LOCAL_TARGET.copy(V_FORE_TARGET_DIR).applyQuaternion(Q_UPPER_WORLD_INV);
+    if (V_FORE_LOCAL_TARGET.lengthSq() < 1e-6) {
+      V_FORE_LOCAL_TARGET.copy(V_REST_AXIS_Y_NEG);
+    } else {
+      V_FORE_LOCAL_TARGET.normalize();
+    }
 
-    // Ensure -Y axis actually matches V_FORE_LOCAL_TARGET
-    V_CLAV_TGT_LOCAL.copy(V_REST_AXIS_Y_NEG).applyQuaternion(Q_LOCAL_SOLVED);
-    if (V_CLAV_TGT_LOCAL.dot(V_FORE_LOCAL_TARGET) < 0.999) {
-      Q_DELTA.setFromUnitVectors(V_REST_AXIS_Y_NEG, V_FORE_LOCAL_TARGET);
-      Q_LOCAL_SOLVED.copy(Q_DELTA);
+    V_Y.copy(V_FORE_LOCAL_TARGET).negate();
+    V_PARENT_DIR.set(1, 0, 0);
+    const xProj = V_PARENT_DIR.dot(V_Y);
+    V_X.copy(V_PARENT_DIR).addScaledVector(V_Y, -xProj);
+    if (V_X.lengthSq() < 0.0001) {
+      V_X.set(0, 0, 1).addScaledVector(V_Y, -V_Y.z);
+    }
+    if (V_X.lengthSq() < 0.0001) {
+      V_X.set(1, 0, 0);
+    } else {
+      V_X.normalize();
+    }
+    V_Z.crossVectors(V_X, V_Y);
+    if (V_Z.lengthSq() < 0.00001) {
+      Q_LOCAL_SOLVED.setFromUnitVectors(V_REST_AXIS_Y_NEG, V_FORE_LOCAL_TARGET);
+    } else {
+      V_Z.normalize();
+      V_X.crossVectors(V_Y, V_Z).normalize();
+      M_BASIS.makeBasis(V_X, V_Y, V_Z);
+      Q_LOCAL_SOLVED.setFromRotationMatrix(M_BASIS);
+
+      V_CLAV_TGT_LOCAL.copy(V_REST_AXIS_Y_NEG).applyQuaternion(Q_LOCAL_SOLVED);
+      if (V_CLAV_TGT_LOCAL.dot(V_FORE_LOCAL_TARGET) < 0.999) {
+        Q_DELTA.setFromUnitVectors(V_REST_AXIS_Y_NEG, V_FORE_LOCAL_TARGET);
+        Q_LOCAL_SOLVED.copy(Q_DELTA);
+      }
     }
   }
 
@@ -258,7 +307,12 @@ export function solveTwoBoneArmIK(params: SolveArmIKParams): void {
   if (targetHandWorldQuat) {
     forearm.getWorldQuaternion(Q_FORE_WORLD);
     Q_FORE_WORLD_INV.copy(Q_FORE_WORLD).invert();
-    Q_HAND_DESIRED_LOCAL.copy(Q_FORE_WORLD_INV).multiply(targetHandWorldQuat);
+    if (handRestOffsetQuat) {
+      Q_TARGET_GLB_HAND.copy(targetHandWorldQuat).multiply(handRestOffsetQuat);
+      Q_HAND_DESIRED_LOCAL.copy(Q_FORE_WORLD_INV).multiply(Q_TARGET_GLB_HAND);
+    } else {
+      Q_HAND_DESIRED_LOCAL.copy(Q_FORE_WORLD_INV).multiply(targetHandWorldQuat);
+    }
     if (w < 1) {
       Q_CUR_LOCAL.copy(hand.quaternion);
       hand.quaternion.slerpQuaternions(Q_CUR_LOCAL, Q_HAND_DESIRED_LOCAL, w);

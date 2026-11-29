@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import type { EnvironmentRaycastOptions } from '../player/IPlayerController';
 import type { DamageCalculationResult } from './DamageSystem';
+import type { ImpactSurfaceType } from './IWeaponSystem';
 
 export interface DamageableTarget {
   readonly id: string;
@@ -21,6 +23,7 @@ export interface HitSegmentResult {
   distance: number;
   target: DamageableTarget | null;
   isHeadshot: boolean;
+  surfaceType?: ImpactSurfaceType;
 }
 
 export type FastLosChecker = (
@@ -39,6 +42,7 @@ export type FastEnvRaycaster = (
   far: number,
   outPoint: THREE.Vector3 | null,
   outNormal: THREE.Vector3 | null,
+  options?: EnvironmentRaycastOptions,
 ) => number;
 
 export interface GlooWallRaycasterHooks {
@@ -88,9 +92,30 @@ export class HitDetection {
   private readonly scratchGlooPoint = new THREE.Vector3();
   private readonly scratchGlooNormal = new THREE.Vector3();
   private readonly scratchTargetPos = new THREE.Vector3();
+  private readonly scratchEnvSurface: { value: ImpactSurfaceType } = { value: 'concrete' };
+  private readonly fastEnvOptions: EnvironmentRaycastOptions = {
+    shatterWindows: false,
+    outSurface: this.scratchEnvSurface,
+  };
   private fastLosChecker?: FastLosChecker;
   private fastEnvRaycaster?: FastEnvRaycaster;
   private glooWallHooks?: GlooWallRaycasterHooks;
+
+  private classifyFallbackObjectSurface(obj: THREE.Object3D): ImpactSurfaceType {
+    const ud = obj.userData as { surfaceType?: ImpactSurfaceType } | undefined;
+    if (ud?.surfaceType) return ud.surfaceType;
+    const name = (obj.name || '').toLowerCase();
+    if (name.includes('glass') || name.includes('window')) return 'glass';
+    if (name.includes('metal') || name.includes('steel') || name.includes('container')) return 'metal';
+    if (name.includes('wood') || name.includes('crate') || name.includes('bench') || name.includes('tree')) return 'wood';
+    if (name.includes('dirt') || name.includes('sand') || name.includes('terrain') || name.includes('grass')) return 'dirt';
+    const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (mat) {
+      if (mat.transparent && mat.opacity < 0.9) return 'glass';
+      if (typeof mat.metalness === 'number' && mat.metalness >= 0.5) return 'metal';
+    }
+    return 'concrete';
+  }
 
   setFastLosChecker(checker?: FastLosChecker): void {
     this.fastLosChecker = checker;
@@ -121,8 +146,12 @@ export class HitDetection {
     near: number,
     far: number,
     collectDetails: boolean,
+    shatterWindows = false,
   ): number {
+    this.scratchEnvSurface.value = 'concrete';
     if (this.fastEnvRaycaster) {
+      this.fastEnvOptions.shatterWindows = shatterWindows;
+      this.fastEnvOptions.outSurface = collectDetails ? this.scratchEnvSurface : undefined;
       return this.fastEnvRaycaster(
         origin,
         direction,
@@ -130,6 +159,7 @@ export class HitDetection {
         far,
         collectDetails ? this.scratchEnvPoint : null,
         collectDetails ? this.scratchEnvNormal : null,
+        this.fastEnvOptions,
       );
     }
 
@@ -179,6 +209,7 @@ export class HitDetection {
         found = true;
         if (collectDetails) {
           this.scratchEnvPoint.copy(hits[0].point);
+          this.scratchEnvSurface.value = this.classifyFallbackObjectSurface(hits[0].object);
           if (hits[0].face) {
             this.scratchEnvNormal
               .copy(hits[0].face.normal)
@@ -290,10 +321,12 @@ export class HitDetection {
     start: THREE.Vector3,
     end: THREE.Vector3,
     out: HitSegmentResult,
+    options?: { shatterWindows?: boolean },
   ): HitSegmentResult {
     out.hit = false;
     out.target = null;
     out.isHeadshot = false;
+    out.surfaceType = 'concrete';
 
     this.dir.copy(end).sub(start);
     const segLen = this.dir.length();
@@ -312,6 +345,7 @@ export class HitDetection {
         0,
         segLen,
         true,
+        Boolean(options?.shatterWindows),
       );
       if (envDist < bestDist) {
         bestDist = envDist;
@@ -319,6 +353,7 @@ export class HitDetection {
         out.point.copy(this.scratchEnvPoint);
         out.normal.copy(this.scratchEnvNormal);
         out.distance = envDist;
+        out.surfaceType = this.scratchEnvSurface.value;
       }
     }
 
@@ -340,6 +375,7 @@ export class HitDetection {
         out.distance = gHit.dist;
         out.target = gHit.target;
         out.isHeadshot = false;
+        out.surfaceType = 'gloo';
       }
     }
 
@@ -373,6 +409,7 @@ export class HitDetection {
           out.distance = h.distance;
           out.target = meta.target;
           out.isHeadshot = meta.isHead;
+          out.surfaceType = meta.target.id.startsWith('gloo:') ? 'gloo' : 'player';
           break;
         }
       }

@@ -19,13 +19,20 @@ export class RecoilSystem {
     outKick: RecoilKickOutput,
   ): void {
     const adsScale = isAiming ? weapon.recoil.adsMultiplier : 1.0;
-
-    // Slight alternating horizontal kick pattern for realistic weapon handling
-    const sideSign = (this.shotIndex % 2 === 0 ? 1 : -1) * (0.45 + Math.random() * 0.55);
+    const pattern = weapon.ballistics?.recoilPattern;
+    let patternH = this.shotIndex % 2 === 0 ? 0.2 : -0.2;
+    let patternV = 1.0;
+    if (pattern && pattern.length > 0) {
+      const entry = pattern[Math.min(this.shotIndex, pattern.length - 1)];
+      patternH = entry[0];
+      patternV = entry[1];
+    }
     this.shotIndex += 1;
 
-    const vertDeg = weapon.recoil.verticalKickDeg * adsScale * (0.9 + Math.random() * 0.22);
-    const horizDeg = weapon.recoil.horizontalKickDeg * adsScale * sideSign;
+    const jitterH = (Math.random() - 0.5) * 0.28;
+    const vertDeg =
+      weapon.recoil.verticalKickDeg * adsScale * patternV * (0.94 + Math.random() * 0.12);
+    const horizDeg = weapon.recoil.horizontalKickDeg * adsScale * (patternH + jitterH);
 
     this.accumVerticalDeg = clamp(this.accumVerticalDeg + vertDeg, 0, 14);
     this.bloomDeg = clamp(
@@ -55,9 +62,14 @@ export class RecoilSystem {
     }
     if (this.accumVerticalDeg > 0) {
       this.accumVerticalDeg *= Math.exp(-recoverySpeed * 0.5 * deltaSeconds);
+      if (this.accumVerticalDeg < 0.15) {
+        this.shotIndex = 0;
+      }
       if (this.accumVerticalDeg < 0.01) {
         this.accumVerticalDeg = 0;
       }
+    } else if (this.shotIndex > 0) {
+      this.shotIndex = 0;
     }
   }
 

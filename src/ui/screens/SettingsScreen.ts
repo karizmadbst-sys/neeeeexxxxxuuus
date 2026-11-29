@@ -1,16 +1,18 @@
-import type { SettingsManager } from '../../core/SettingsManager';
+import { DEFAULT_CAMERA_CONTROLS, type SettingsManager } from '../../core/SettingsManager';
 import type {
   AppLanguage,
+  CameraPerspective,
   DeviceProfile,
   FpsLimit,
   GameSettings,
   GlooWallPlacementMode,
   QualityPreset,
+  TpsShoulderSide,
   ViewportMetrics,
 } from '../../core/Types';
 import { i18n } from '../../i18n/I18nManager';
 import type { ControlSettings, GameAction } from '../../input/ControlSettings';
-import { getGlooWallSvg } from '../icons/GameIcons';
+import { getCameraPerspectiveSvg, getGlooWallSvg } from '../icons/GameIcons';
 
 export interface SettingsAccountInfo {
   username: string;
@@ -53,6 +55,8 @@ const REBINDABLE_ACTIONS: readonly GameAction[] = [
   'useSpecial',
   'inventory',
   'minimap',
+  'togglePerspective',
+  'swapShoulder',
 ];
 
 export class SettingsScreen {
@@ -69,6 +73,8 @@ export class SettingsScreen {
   private suppressSettingsRerender = false;
   private lastRenderedSupportedFpsCount = 0;
   private lastRenderedGlooMode: GlooWallPlacementMode = 'auto';
+  private lastRenderedPerspective: CameraPerspective = 'tps';
+  private lastRenderedShoulderSide: TpsShoulderSide = 'right';
   private accountInfo: SettingsAccountInfo | null = null;
   private signingOut = false;
 
@@ -170,7 +176,9 @@ export class SettingsScreen {
       if (this.suppressSettingsRerender) return;
       if (
         this.lastRenderedSupportedFpsCount !== this.deviceProfile.supportedFpsOptions.length ||
-        this.lastRenderedGlooMode !== nextSettings.controls.glooPlacementMode
+        this.lastRenderedGlooMode !== nextSettings.controls.glooPlacementMode ||
+        this.lastRenderedPerspective !== nextSettings.controls.cameraPerspective ||
+        this.lastRenderedShoulderSide !== nextSettings.controls.tpsShoulderSide
       ) {
         this.render();
         return;
@@ -199,6 +207,19 @@ export class SettingsScreen {
       const stabilityPct = Math.round(nextSettings.controls.aimStability * 100);
       if (stabilitySlider) stabilitySlider.value = String(stabilityPct);
       if (stabilityValEl) stabilityValEl.textContent = `${stabilityPct}%`;
+      const tpsDistSlider = this.bodyEl.querySelector<HTMLInputElement>('[data-setting="tpsDistance"]');
+      const tpsDistValEl = this.bodyEl.querySelector<HTMLElement>('[data-role="tps-distance-val"]');
+      if (tpsDistSlider) tpsDistSlider.value = String(Math.round(nextSettings.controls.tpsDistance * 100));
+      if (tpsDistValEl) tpsDistValEl.textContent = `${nextSettings.controls.tpsDistance.toFixed(2)}m`;
+      const tpsHeightSlider = this.bodyEl.querySelector<HTMLInputElement>('[data-setting="tpsHeightOffset"]');
+      const tpsHeightValEl = this.bodyEl.querySelector<HTMLElement>('[data-role="tps-height-val"]');
+      if (tpsHeightSlider) {
+        tpsHeightSlider.value = String(Math.round(nextSettings.controls.tpsHeightOffset * 100));
+      }
+      if (tpsHeightValEl) {
+        const sign = nextSettings.controls.tpsHeightOffset >= 0.005 ? '+' : '';
+        tpsHeightValEl.textContent = `${sign}${nextSettings.controls.tpsHeightOffset.toFixed(2)}m`;
+      }
     });
   }
 
@@ -441,6 +462,96 @@ export class SettingsScreen {
       <section class="flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
+            <span class="w-4 h-4 text-amber-400 flex items-center justify-center shrink-0">${getCameraPerspectiveSvg(s.controls.cameraPerspective)}</span>
+            <h3 class="text-xs font-bold uppercase tracking-[0.18em] text-amber-400">${i18n.t('settings.section.cameraPerspective')}</h3>
+          </div>
+          <button
+            type="button"
+            data-action="reset-camera-perspective"
+            class="nexus-btn-secondary px-2.5 py-1 rounded text-[11px] font-bold tracking-wider uppercase"
+          >
+            ${i18n.t('settings.camera.resetCameraDefaults')}
+          </button>
+        </div>
+
+        <div class="bg-slate-900/80 p-3.5 rounded border border-amber-400/25 flex flex-col gap-3">
+          <div class="flex flex-col gap-0.5">
+            <div class="text-sm font-semibold text-white">${i18n.t('settings.camera.perspectiveMode')}</div>
+            <div class="text-[11px] text-slate-400">${i18n.t('settings.camera.perspectiveHint')}</div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-group="cameraPerspective">
+            ${(['tps', 'fps'] as const)
+              .map((mode) => {
+                const active = s.controls.cameraPerspective === mode;
+                const titleKey =
+                  mode === 'tps' ? 'settings.camera.tpsTitle' : 'settings.camera.fpsTitle';
+                const descKey =
+                  mode === 'tps' ? 'settings.camera.tpsDesc' : 'settings.camera.fpsDesc';
+                return `
+                  <button
+                    type="button"
+                    data-cam-perspective="${mode}"
+                    class="text-start p-3 rounded border transition-all flex flex-col gap-1 ${
+                      active
+                        ? 'bg-amber-500/18 border-amber-400 text-white shadow-[0_0_16px_rgba(245,158,11,0.22)]'
+                        : 'bg-slate-950/75 border-slate-800 text-slate-300 hover:border-slate-600'
+                    }"
+                  >
+                    <div class="flex items-center justify-between gap-2 w-full">
+                      <span class="text-xs sm:text-sm font-black tracking-wide uppercase ${active ? 'text-amber-300' : 'text-slate-200'}">${i18n.t(titleKey)}</span>
+                      <span class="w-2.5 h-2.5 rounded-full ${active ? 'bg-amber-400 shadow-[0_0_8px_#fbbf24]' : 'bg-slate-700'}"></span>
+                    </div>
+                    <span class="text-[11px] leading-snug ${active ? 'text-slate-200' : 'text-slate-400'}">${i18n.t(descKey)}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="bg-slate-950/65 p-3 rounded border border-slate-800 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <span class="text-sm font-medium text-slate-200">${i18n.t('settings.camera.tpsDistance')}</span>
+                <div class="text-[11px] text-slate-400">${i18n.t('settings.camera.tpsDistanceHint')}</div>
+              </div>
+              <span data-role="tps-distance-val" dir="ltr" class="text-xs font-bold tabular-nums text-amber-300 shrink-0">${s.controls.tpsDistance.toFixed(2)}m</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" data-cam-step="tpsDistance:-15" aria-label="-" class="nexus-btn-secondary w-7 h-7 rounded text-xs font-black shrink-0">-</button>
+              <input type="range" min="240" max="600" step="5" value="${Math.round(s.controls.tpsDistance * 100)}" data-setting="tpsDistance" class="w-full accent-amber-400" />
+              <button type="button" data-cam-step="tpsDistance:15" aria-label="+" class="nexus-btn-secondary w-7 h-7 rounded text-xs font-black shrink-0">+</button>
+            </div>
+          </div>
+
+          <div class="bg-slate-950/65 p-3 rounded border border-slate-800 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <span class="text-sm font-medium text-slate-200">${i18n.t('settings.camera.tpsHeight')}</span>
+                <div class="text-[11px] text-slate-400">${i18n.t('settings.camera.tpsHeightHint')}</div>
+              </div>
+              <span data-role="tps-height-val" dir="ltr" class="text-xs font-bold tabular-nums text-sky-300 shrink-0">${s.controls.tpsHeightOffset >= 0.005 ? '+' : ''}${s.controls.tpsHeightOffset.toFixed(2)}m</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" data-cam-step="tpsHeightOffset:-5" aria-label="-" class="nexus-btn-secondary w-7 h-7 rounded text-xs font-black shrink-0">-</button>
+              <input type="range" min="-25" max="45" step="1" value="${Math.round(s.controls.tpsHeightOffset * 100)}" data-setting="tpsHeightOffset" class="w-full accent-sky-400" />
+              <button type="button" data-cam-step="tpsHeightOffset:5" aria-label="+" class="nexus-btn-secondary w-7 h-7 rounded text-xs font-black shrink-0">+</button>
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/65 p-3 rounded border border-slate-800">
+            <div>
+              <div class="text-sm font-medium text-slate-200">${i18n.t('settings.camera.tpsShoulder')}</div>
+              <div class="text-[11px] text-slate-400">${i18n.t('settings.camera.tpsShoulderHint')}</div>
+            </div>
+            <div class="flex gap-1.5" data-group="tpsShoulderSide"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
             <span class="w-4 h-4 text-sky-400 flex items-center justify-center shrink-0">${getGlooWallSvg()}</span>
             <h3 class="text-xs font-bold uppercase tracking-[0.18em] text-sky-400">${i18n.t('settings.section.glooWall')}</h3>
           </div>
@@ -589,6 +700,8 @@ export class SettingsScreen {
     `;
 
     this.lastRenderedGlooMode = s.controls.glooPlacementMode;
+    this.lastRenderedPerspective = s.controls.cameraPerspective;
+    this.lastRenderedShoulderSide = s.controls.tpsShoulderSide;
 
     this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -596,6 +709,85 @@ export class SettingsScreen {
         i18n.setLanguage(lang);
         this.settingsManager.update({ language: lang });
         this.render();
+      });
+    });
+
+    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-cam-perspective]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.camPerspective as CameraPerspective;
+        if (mode !== 'fps' && mode !== 'tps') return;
+        this.settingsManager.update({ controls: { cameraPerspective: mode } });
+        this.render();
+      });
+    });
+
+    this.bindButtonGroup<TpsShoulderSide>(
+      '[data-group="tpsShoulderSide"]',
+      [
+        { value: 'left', label: i18n.t('settings.camera.shoulderLeft') },
+        { value: 'right', label: i18n.t('settings.camera.shoulderRight') },
+      ],
+      s.controls.tpsShoulderSide,
+      (val) => {
+        this.settingsManager.update({ controls: { tpsShoulderSide: val } });
+        this.render();
+      },
+    );
+
+    this.bodyEl.querySelector('[data-action="reset-camera-perspective"]')!.addEventListener('click', () => {
+      this.stopCapture();
+      this.settingsManager.update({
+        controls: {
+          ...DEFAULT_CAMERA_CONTROLS,
+        },
+      });
+      this.render();
+    });
+
+    const tpsDistValEl = this.bodyEl.querySelector<HTMLElement>('[data-role="tps-distance-val"]');
+    const tpsDistInputEl = this.bodyEl.querySelector<HTMLInputElement>('[data-setting="tpsDistance"]')!;
+    const applyTpsDistance = (rawCm: number) => {
+      const clampedCm = Math.max(240, Math.min(600, Math.round(rawCm)));
+      const meters = clampedCm / 100;
+      tpsDistInputEl.value = String(clampedCm);
+      if (tpsDistValEl) tpsDistValEl.textContent = `${meters.toFixed(2)}m`;
+      this.suppressSettingsRerender = true;
+      this.settingsManager.update({ controls: { tpsDistance: meters } });
+      this.suppressSettingsRerender = false;
+    };
+    tpsDistInputEl.addEventListener('input', (e) => {
+      applyTpsDistance(Number((e.target as HTMLInputElement).value));
+    });
+
+    const tpsHeightValEl = this.bodyEl.querySelector<HTMLElement>('[data-role="tps-height-val"]');
+    const tpsHeightInputEl = this.bodyEl.querySelector<HTMLInputElement>('[data-setting="tpsHeightOffset"]')!;
+    const applyTpsHeight = (rawCm: number) => {
+      const clampedCm = Math.max(-25, Math.min(45, Math.round(rawCm)));
+      const meters = clampedCm / 100;
+      tpsHeightInputEl.value = String(clampedCm);
+      if (tpsHeightValEl) {
+        const sign = meters >= 0.005 ? '+' : '';
+        tpsHeightValEl.textContent = `${sign}${meters.toFixed(2)}m`;
+      }
+      this.suppressSettingsRerender = true;
+      this.settingsManager.update({ controls: { tpsHeightOffset: meters } });
+      this.suppressSettingsRerender = false;
+    };
+    tpsHeightInputEl.addEventListener('input', (e) => {
+      applyTpsHeight(Number((e.target as HTMLInputElement).value));
+    });
+
+    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-cam-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const spec = btn.dataset.camStep ?? '';
+        const [field, deltaStr] = spec.split(':');
+        const delta = Number(deltaStr);
+        if (!Number.isFinite(delta)) return;
+        if (field === 'tpsDistance') {
+          applyTpsDistance(Number(tpsDistInputEl.value) + delta);
+        } else if (field === 'tpsHeightOffset') {
+          applyTpsHeight(Number(tpsHeightInputEl.value) + delta);
+        }
       });
     });
 

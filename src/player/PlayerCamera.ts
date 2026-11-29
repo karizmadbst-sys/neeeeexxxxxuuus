@@ -1,7 +1,18 @@
 import * as THREE from 'three';
-import type { Subsystem, ViewportMetrics } from '../core/Types';
+import type {
+  CameraPerspective,
+  Subsystem,
+  TpsShoulderSide,
+  ViewportMetrics,
+} from '../core/Types';
 import { clamp, damp, SCRATCH_VEC3_A, SCRATCH_VEC3_B } from '../utils/MathUtils';
 import type { PlayerCollisionWorld } from './IPlayerController';
+
+export interface TpsCameraConfig {
+  distance: number;
+  heightOffset: number;
+  shoulderSide: TpsShoulderSide;
+}
 
 export class PlayerCamera implements Subsystem {
   readonly camera: THREE.PerspectiveCamera;
@@ -15,6 +26,13 @@ export class PlayerCamera implements Subsystem {
   private targetPitch = 0.19;
   private targetDistance = 3.65;
 
+  private perspectiveMode: CameraPerspective = 'tps';
+  private fpsBlend = 0;
+  private tpsBaseDistance = 3.65;
+  private tpsHeightOffset = 0;
+  private tpsShoulderSide: TpsShoulderSide = 'right';
+  private currentShoulderSign = 1;
+
   private sensitivity = 1.0;
   private adsSensitivity = 1.0;
   private aimStability = 0.5;
@@ -26,6 +44,11 @@ export class PlayerCamera implements Subsystem {
   private readonly aimPivotPos = new THREE.Vector3(0, 1.46, 0);
   private readonly desiredPos = new THREE.Vector3(0, 2.2, 3.65);
   private readonly currentPos = new THREE.Vector3(0, 2.2, 3.65);
+  private readonly prevPlayerPos = new THREE.Vector3();
+  private hasPrevPlayerPos = false;
+  private smoothedMoveSpeed = 0;
+  private fpsBobPhase = 0;
+
   private readonly raycaster = new THREE.Raycaster();
   private currentShoulderOffset = 0.48;
   private baseShoulderOffset = 0.48;
@@ -33,6 +56,7 @@ export class PlayerCamera implements Subsystem {
   private readonly baseFov = 58;
   private responsiveBaseFov = 58;
   private currentFov = 58;
+  private currentNear = 0.08;
 
   private scopeBlend = 0;
   private targetScopeZoom = 2.0;
@@ -43,7 +67,17 @@ export class PlayerCamera implements Subsystem {
   private recoilHoldTimer = 0;
   private aimAssistLockActive = false;
 
+  private swayYawOffset = 0;
+  private swayPitchOffset = 0;
+
   private readonly lookTargetPos = new THREE.Vector3();
+  private readonly probeOrigin = new THREE.Vector3();
+  private readonly probeForward = new THREE.Vector3();
+  private readonly probeRight = new THREE.Vector3();
+  private readonly probeSideDir = new THREE.Vector3();
+  private readonly probeUp = new THREE.Vector3();
+  private readonly wallProbeDir = new THREE.Vector3();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
 
   constructor(metrics: ViewportMetrics) {
     this.responsiveBaseFov = this.computeResponsiveFov(metrics);
@@ -53,7 +87,7 @@ export class PlayerCamera implements Subsystem {
     this.camera = new THREE.PerspectiveCamera(
       this.responsiveBaseFov,
       metrics.aspectRatio,
-      0.08,
+      this.currentNear,
       2000,
     );
     this.camera.position.copy(this.currentPos);
@@ -76,6 +110,74 @@ export class PlayerCamera implements Subsystem {
     return this.targetPitch;
   }
 
+  setPerspective(mode: CameraPerspective, immediate = false): void {
+    this.perspectiveMode = mode;
+    if (immediate) {
+      this.fpsBlend = mode === 'fps' ? 1 : 0;
+      const targetNear = this.fpsBlend > 0.35 || this.scopeBlend > 0.35 ? 0.035 : 0.08;
+      if (Math.abs(this.camera.near - targetNear) > 0.002) {
+        this.currentNear = targetNear;
+        this.camera.near = targetNear;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  getPerspective(): CameraPerspective {
+    return this.perspectiveMode;
+  }
+
+  togglePerspective(): CameraPerspective {
+    const next: CameraPerspective = this.perspectiveMode === 'fps' ? 'tps' : 'fps';
+    this.setPerspective(next, false);
+    return next;
+  }
+
+  getFpsBlend(): number {
+    return this.fpsBlend;
+  }
+
+  isFirstPersonCamera(): boolean {
+    return this.perspectiveMode === 'fps' || this.fpsBlend > 0.55;
+  }
+
+  isFirstPersonViewActive(): boolean {
+    return this.fpsBlend > 0.45 || this.scopeBlend > 0.45;
+  }
+
+  setTpsCameraConfig(config: Partial<TpsCameraConfig>, immediate = false): void {
+    if (typeof config.distance === 'number' && Number.isFinite(config.distance)) {
+      this.tpsBaseDistance = clamp(config.distance, 2.4, 6.0);
+      this.targetDistance = this.tpsBaseDistance;
+      if (immediate) {
+        this.desiredDistance = this.tpsBaseDistance;
+        this.currentDistance = this.tpsBaseDistance;
+      }
+    }
+    if (typeof config.heightOffset === 'number' && Number.isFinite(config.heightOffset)) {
+      this.tpsHeightOffset = clamp(config.heightOffset, -0.25, 0.45);
+    }
+    if (config.shoulderSide === 'left' || config.shoulderSide === 'right') {
+      this.tpsShoulderSide = config.shoulderSide;
+      if (immediate) {
+        this.currentShoulderSign = config.shoulderSide === 'left' ? -1 : 1;
+      }
+    }
+  }
+
+  swapTpsShoulder(): TpsShoulderSide {
+    this.tpsShoulderSide = this.tpsShoulderSide === 'right' ? 'left' : 'right';
+    return this.tpsShoulderSide;
+  }
+
+  getTpsCameraConfig(): TpsCameraConfig {
+    return {
+      distance: this.tpsBaseDistance,
+      heightOffset: this.tpsHeightOffset,
+      shoulderSide: this.tpsShoulderSide,
+    };
+  }
+
   setScopeTargetZoom(zoom: number): void {
     this.targetScopeZoom = clamp(zoom, 1.25, 10.0);
   }
@@ -92,18 +194,17 @@ export class PlayerCamera implements Subsystem {
     return this.scopeBlend;
   }
 
-  private readonly probeOrigin = new THREE.Vector3();
-  private readonly probeForward = new THREE.Vector3();
-  private readonly probeRight = new THREE.Vector3();
-  private readonly probeUp = new THREE.Vector3();
-  private readonly worldUp = new THREE.Vector3(0, 1, 0);
-
   shouldHidePlayerMesh(): boolean {
-    return this.scopeBlend > 0.52 || this.currentDistance * (1 - this.scopeBlend) < 0.58;
+    const thirdPersonWeight = (1 - this.scopeBlend) * (1 - this.fpsBlend);
+    return (
+      this.fpsBlend > 0.55 ||
+      this.scopeBlend > 0.25 ||
+      this.currentDistance * thirdPersonWeight < 0.58
+    );
   }
 
   isFirstPersonScoped(): boolean {
-    return this.scopeBlend > 0.45;
+    return this.scopeBlend > 0.25;
   }
 
   /**
@@ -141,10 +242,21 @@ export class PlayerCamera implements Subsystem {
     this.aimAssistLockActive = active;
   }
 
+  setWeaponSway(
+    _swayMult: number,
+    _isMoving: boolean,
+    _isCrouching = false,
+    _isProne = false,
+  ): void {
+    // Scope aim stays rock-steady without artificial sway oscillation.
+  }
+
   resetRecoil(): void {
     this.recoilYaw = 0;
     this.recoilPitch = 0;
     this.recoilHoldTimer = 0;
+    this.swayYawOffset = 0;
+    this.swayPitchOffset = 0;
   }
 
   setWaitingPitchClamp(enabled: boolean): void {
@@ -161,11 +273,13 @@ export class PlayerCamera implements Subsystem {
 
   resetScope(): void {
     this.scopeBlend = 0;
+    this.swayYawOffset = 0;
+    this.swayPitchOffset = 0;
     const minPitch = this.getMinPitch();
     const maxPitch = this.getMaxPitch();
     this.targetPitch = clamp(this.targetPitch, minPitch, maxPitch);
     this.pitch = clamp(this.pitch, minPitch, maxPitch);
-    this.currentFov = this.responsiveBaseFov;
+    this.currentFov = this.responsiveBaseFov + (this.perspectiveMode === 'fps' ? 4 : 0);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.01) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
@@ -268,32 +382,69 @@ export class PlayerCamera implements Subsystem {
   }
 
   addZoomDelta(deltaDistance: number): void {
+    if (this.perspectiveMode === 'fps') return;
     this.targetDistance = clamp(this.targetDistance + deltaDistance, 2.4, 7.2);
   }
 
   snapToPlayer(playerPos: THREE.Vector3): void {
     this.scopeBlend = 0;
+    this.fpsBlend = this.perspectiveMode === 'fps' ? 1 : 0;
+    this.currentShoulderSign = this.tpsShoulderSide === 'left' ? -1 : 1;
+    this.smoothedMoveSpeed = 0;
+    this.fpsBobPhase = 0;
+    this.prevPlayerPos.copy(playerPos);
+    this.hasPrevPlayerPos = true;
     this.resetRecoil();
-    this.pivotPos.set(playerPos.x, playerPos.y + 1.46, playerPos.z);
+
+    const thirdPersonWeight = 1 - this.fpsBlend;
+    this.pivotPos.set(
+      playerPos.x,
+      playerPos.y + 1.46 + this.tpsHeightOffset * thirdPersonWeight,
+      playerPos.z,
+    );
     this.yaw = this.targetYaw;
     this.pitch = clamp(this.targetPitch, this.getMinPitch(), this.getMaxPitch());
     this.targetPitch = this.pitch;
     this.desiredDistance = this.targetDistance;
     this.currentDistance = this.targetDistance;
-    this.currentShoulderOffset = this.baseShoulderOffset;
+    this.currentShoulderOffset =
+      this.baseShoulderOffset * this.currentShoulderSign * thirdPersonWeight;
+
+    const targetNear = this.fpsBlend > 0.35 ? 0.035 : 0.08;
+    const targetFov = this.responsiveBaseFov + 4 * this.fpsBlend;
+    let projDirty = false;
+    if (Math.abs(this.camera.near - targetNear) > 0.002) {
+      this.currentNear = targetNear;
+      this.camera.near = targetNear;
+      projDirty = true;
+    }
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+      this.currentFov = targetFov;
+      this.camera.fov = targetFov;
+      projDirty = true;
+    }
+    if (projDirty) {
+      this.camera.updateProjectionMatrix();
+    }
 
     this.probeRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     this.aimPivotPos.copy(this.pivotPos).addScaledVector(this.probeRight, this.currentShoulderOffset);
 
-    const horiz = Math.cos(this.pitch) * this.currentDistance;
-    const vert = Math.sin(this.pitch) * this.currentDistance;
+    const effectiveDistance = this.currentDistance * thirdPersonWeight + 0.02 * (1 - thirdPersonWeight);
+    const horiz = Math.cos(this.pitch) * effectiveDistance;
+    const vert = Math.sin(this.pitch) * effectiveDistance;
     this.currentPos.set(
       this.aimPivotPos.x + Math.sin(this.yaw) * horiz,
       this.aimPivotPos.y + vert,
       this.aimPivotPos.z + Math.cos(this.yaw) * horiz,
     );
     this.camera.position.copy(this.currentPos);
-    this.camera.lookAt(this.aimPivotPos);
+    this.lookTargetPos.set(
+      this.aimPivotPos.x - Math.sin(this.yaw) * Math.cos(this.pitch) * 24,
+      this.aimPivotPos.y - Math.sin(this.pitch) * 24,
+      this.aimPivotPos.z - Math.cos(this.yaw) * Math.cos(this.pitch) * 24,
+    );
+    this.camera.lookAt(this.lookTargetPos);
   }
 
   updateViewport(metrics: ViewportMetrics): void {
@@ -301,7 +452,7 @@ export class PlayerCamera implements Subsystem {
     this.responsiveBaseFov = this.computeResponsiveFov(metrics);
     this.baseShoulderOffset = this.computeShoulderOffset(metrics);
     if (this.scopeBlend < 0.05) {
-      this.currentFov = this.responsiveBaseFov;
+      this.currentFov = this.responsiveBaseFov + 4 * this.fpsBlend;
       this.camera.fov = this.currentFov;
     }
     this.camera.updateProjectionMatrix();
@@ -316,6 +467,15 @@ export class PlayerCamera implements Subsystem {
     world: PlayerCollisionWorld,
   ): void {
     this.scopeBlend = 0;
+    this.fpsBlend = damp(this.fpsBlend, 0, 12, delta);
+    if (this.fpsBlend < 0.002) this.fpsBlend = 0;
+
+    let projDirty = false;
+    if (Math.abs(this.camera.near - 0.08) > 0.002) {
+      this.currentNear = 0.08;
+      this.camera.near = 0.08;
+      projDirty = true;
+    }
 
     const rotLambda = 12;
     this.yaw = damp(this.yaw, this.targetYaw, rotLambda, delta);
@@ -339,6 +499,9 @@ export class PlayerCamera implements Subsystem {
     this.currentFov = damp(this.currentFov, desiredFov, 5.5, delta);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {
       this.camera.fov = this.currentFov;
+      projDirty = true;
+    }
+    if (projDirty) {
       this.camera.updateProjectionMatrix();
     }
 
@@ -399,18 +562,47 @@ export class PlayerCamera implements Subsystem {
     const maxPitch = this.getMaxPitch();
     this.targetPitch = clamp(this.targetPitch, minPitch, maxPitch);
 
+    const targetFpsBlend = this.perspectiveMode === 'fps' ? 1 : 0;
+    this.fpsBlend = damp(this.fpsBlend, targetFpsBlend, 14, delta);
+    if (targetFpsBlend === 0 && this.fpsBlend < 0.002) {
+      this.fpsBlend = 0;
+    } else if (targetFpsBlend === 1 && this.fpsBlend > 0.998) {
+      this.fpsBlend = 1;
+    }
+
+    const targetShoulderSign = this.tpsShoulderSide === 'left' ? -1 : 1;
+    this.currentShoulderSign = damp(this.currentShoulderSign, targetShoulderSign, 12, delta);
+    if (Math.abs(this.currentShoulderSign - targetShoulderSign) < 0.002) {
+      this.currentShoulderSign = targetShoulderSign;
+    }
+
     const scopeRate = effectiveAiming ? 12 : 15;
     this.scopeBlend = damp(this.scopeBlend, effectiveAiming ? 1 : 0, scopeRate, delta);
-    if (!isAiming && this.scopeBlend < 0.002) {
+    if (!effectiveAiming && this.scopeBlend < 0.002) {
       this.scopeBlend = 0;
-    } else if (isAiming && this.scopeBlend > 0.998) {
+    } else if (effectiveAiming && this.scopeBlend > 0.998) {
       this.scopeBlend = 1;
     }
 
-    const followLambda = isAiming ? 30 - this.aimStability * 6 : 16;
-    const rotLambda = isAiming
+    // Track horizontal speed smoothly for natural FPS step/breath head bob
+    if (this.hasPrevPlayerPos && delta > 0.0001) {
+      const instSpeed = Math.hypot(
+        playerPos.x - this.prevPlayerPos.x,
+        playerPos.z - this.prevPlayerPos.z,
+      ) / delta;
+      this.smoothedMoveSpeed = damp(this.smoothedMoveSpeed, clamp(instSpeed, 0, 12), 14, delta);
+    } else {
+      this.hasPrevPlayerPos = true;
+    }
+    this.prevPlayerPos.copy(playerPos);
+
+    const isEyeCamActive = this.fpsBlend > 0.45 || effectiveAiming;
+    const followLambda = isEyeCamActive ? 36 - this.aimStability * 6 : 16;
+    const rotLambda = effectiveAiming
       ? 38 - this.aimStability * 23 // 0% -> 38 (raw), 50% -> 26.5, 100% -> 15 (steady)
-      : 30 - this.aimStability * 17; // 0% -> 30 (raw), 50% -> 21.5, 100% -> 13 (steady)
+      : this.fpsBlend > 0.5
+        ? 34 - this.aimStability * 14
+        : 30 - this.aimStability * 17; // 0% -> 30 (raw), 50% -> 21.5, 100% -> 13 (steady)
 
     if (this.recoilHoldTimer > 0) {
       this.recoilHoldTimer = Math.max(0, this.recoilHoldTimer - delta);
@@ -425,12 +617,20 @@ export class PlayerCamera implements Subsystem {
     if (Math.abs(this.recoilYaw) < 0.00005) this.recoilYaw = 0;
     if (Math.abs(this.recoilPitch) < 0.00005) this.recoilPitch = 0;
 
-    const desiredYaw = this.targetYaw + this.recoilYaw;
-    const desiredPitch = clamp(this.targetPitch + this.recoilPitch, minPitch, maxPitch);
+    // Keep scope/ADS reticle rock-steady without artificial camera oscillation or drift
+    this.swayYawOffset = 0;
+    this.swayPitchOffset = 0;
+
+    const desiredYaw = this.targetYaw + this.recoilYaw + this.swayYawOffset;
+    const desiredPitch = clamp(
+      this.targetPitch + this.recoilPitch + this.swayPitchOffset,
+      minPitch,
+      maxPitch,
+    );
     this.yaw = damp(this.yaw, desiredYaw, rotLambda, delta);
     this.pitch = damp(this.pitch, desiredPitch, rotLambda, delta);
 
-    const sprintOffset = !isAiming && isSprinting ? 0.35 : 0;
+    const sprintOffset = !effectiveAiming && isSprinting ? 0.35 : 0;
     this.desiredDistance = damp(
       this.desiredDistance,
       clamp(this.targetDistance + sprintOffset, 2.4, 7.6),
@@ -443,13 +643,26 @@ export class PlayerCamera implements Subsystem {
     const scopedFovDeg = THREE.MathUtils.radToDeg(
       2 * Math.atan(Math.tan(baseHalfRad) / this.targetScopeZoom),
     );
-    const desiredFov = isAiming
-      ? scopedFovDeg
-      : this.responsiveBaseFov + (isSprinting ? 3.2 : 0);
+    const unscopeFov =
+      this.responsiveBaseFov +
+      4.0 * this.fpsBlend +
+      (isSprinting ? 3.2 + 1.3 * this.fpsBlend : 0);
+    const desiredFov = unscopeFov * (1 - this.scopeBlend) + scopedFovDeg * this.scopeBlend;
 
-    this.currentFov = damp(this.currentFov, desiredFov, isAiming ? 12 : 14, delta);
+    let projDirty = false;
+    this.currentFov = damp(this.currentFov, desiredFov, effectiveAiming ? 12 : 14, delta);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.008) {
       this.camera.fov = this.currentFov;
+      projDirty = true;
+    }
+
+    const targetNear = this.fpsBlend > 0.35 || this.scopeBlend > 0.35 ? 0.035 : 0.08;
+    if (Math.abs(this.currentNear - targetNear) > 0.002) {
+      this.currentNear = targetNear;
+      this.camera.near = targetNear;
+      projDirty = true;
+    }
+    if (projDirty) {
       this.camera.updateProjectionMatrix();
     }
 
@@ -459,29 +672,64 @@ export class PlayerCamera implements Subsystem {
       : isSitting
         ? 1.2
         : isCrouching
-          ? isAiming
+          ? effectiveAiming
             ? 1.04
             : 1.09
-          : isAiming
+          : effectiveAiming
             ? 1.44
             : 1.46;
-    this.pivotPos.x = damp(this.pivotPos.x, playerPos.x, followLambda, delta);
-    this.pivotPos.y = damp(this.pivotPos.y, playerPos.y + eyeHeight, followLambda, delta);
-    this.pivotPos.z = damp(this.pivotPos.z, playerPos.z, followLambda, delta);
+    const thirdPersonWeight = (1 - this.scopeBlend) * (1 - this.fpsBlend);
+    const effectivePivotHeight = eyeHeight + this.tpsHeightOffset * thirdPersonWeight;
 
-    // Over-the-right-shoulder offset in 3rd-person so center crosshair is cleanly separated from character body,
-    // smoothly converging to 0 when entering first-person scope.
+    // In pure FPS/scoped eye mode, lock X/Z crisply while damping Y smoothly for stairs/crouch transitions
+    if (this.fpsBlend > 0.92) {
+      this.pivotPos.x = playerPos.x;
+      this.pivotPos.z = playerPos.z;
+      this.pivotPos.y = damp(this.pivotPos.y, playerPos.y + effectivePivotHeight, 26, delta);
+    } else {
+      this.pivotPos.x = damp(this.pivotPos.x, playerPos.x, followLambda, delta);
+      this.pivotPos.y = damp(this.pivotPos.y, playerPos.y + effectivePivotHeight, followLambda, delta);
+      this.pivotPos.z = damp(this.pivotPos.z, playerPos.z, followLambda, delta);
+    }
+
+    // Subtle natural FPS head-bob (attenuated during ADS, crouching, or prone)
+    let bobVertical = 0;
+    let bobHorizontal = 0;
+    if (this.fpsBlend > 0.04 && !isSitting) {
+      const speedNorm = clamp(this.smoothedMoveSpeed / 6.2, 0, 1.2);
+      const stepFreq = isSprinting ? 11.4 : isCrouching ? 5.6 : 7.8;
+      this.fpsBobPhase += delta * (speedNorm > 0.06 ? stepFreq : 1.9);
+      const bobAtten =
+        this.fpsBlend *
+        (1 - this.scopeBlend) *
+        (isProne ? 0.25 : isCrouching ? 0.55 : 1.0);
+      if (speedNorm > 0.06) {
+        bobVertical =
+          Math.abs(Math.sin(this.fpsBobPhase)) * (isSprinting ? 0.028 : 0.015) * speedNorm * bobAtten;
+        bobHorizontal =
+          Math.cos(this.fpsBobPhase) * (isSprinting ? 0.012 : 0.005) * speedNorm * bobAtten;
+      } else {
+        bobVertical = Math.sin(this.fpsBobPhase) * 0.003 * bobAtten;
+      }
+    }
+
+    // Over-the-shoulder offset (left or right) in TPS, smoothly converging to 0 when entering FPS or ADS scope.
     this.probeRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const desiredShoulder = this.baseShoulderOffset * (1 - this.scopeBlend);
-    let safeShoulder = desiredShoulder;
-    if (desiredShoulder > 0.01) {
-      this.probeForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-      const shoulderProbeDist = desiredShoulder + 0.28;
-      let safeRightDist = shoulderProbeDist;
+    this.probeForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+
+    const desiredShoulder =
+      this.baseShoulderOffset * this.currentShoulderSign * thirdPersonWeight;
+    const absDesiredShoulder = Math.abs(desiredShoulder);
+    const shoulderSignDir = desiredShoulder >= 0 ? 1 : -1;
+    let safeShoulderMag = absDesiredShoulder;
+    if (absDesiredShoulder > 0.01) {
+      this.probeSideDir.copy(this.probeRight).multiplyScalar(shoulderSignDir);
+      const shoulderProbeDist = absDesiredShoulder + 0.28;
+      let safeSideDist = shoulderProbeDist;
       if (world.getSafeCameraDistance) {
-        safeRightDist = world.getSafeCameraDistance(
+        safeSideDist = world.getSafeCameraDistance(
           this.pivotPos,
-          this.probeRight,
+          this.probeSideDir,
           shoulderProbeDist,
           this.probeForward,
           this.worldUp,
@@ -491,17 +739,19 @@ export class PlayerCamera implements Subsystem {
         const meshes = world.getCameraCollisionMeshes() as THREE.Object3D[];
         this.raycaster.near = 0.05;
         this.raycaster.far = shoulderProbeDist;
-        this.raycaster.set(this.pivotPos, this.probeRight);
+        this.raycaster.set(this.pivotPos, this.probeSideDir);
         const hits = this.raycaster.intersectObjects(meshes, false);
         if (hits.length > 0) {
-          safeRightDist = clamp(hits[0].distance - 0.28, 0.18, shoulderProbeDist);
+          safeSideDist = clamp(hits[0].distance - 0.28, 0.18, shoulderProbeDist);
         }
       }
-      if (safeRightDist < shoulderProbeDist - 0.02) {
-        safeShoulder = safeRightDist <= 0.22 ? 0 : clamp(safeRightDist - 0.12, 0, desiredShoulder);
+      if (safeSideDist < shoulderProbeDist - 0.02) {
+        safeShoulderMag =
+          safeSideDist <= 0.22 ? 0 : clamp(safeSideDist - 0.12, 0, absDesiredShoulder);
       }
     }
-    if (safeShoulder < this.currentShoulderOffset) {
+    const safeShoulder = safeShoulderMag * shoulderSignDir;
+    if (Math.abs(safeShoulder) < Math.abs(this.currentShoulderOffset)) {
       this.currentShoulderOffset = damp(this.currentShoulderOffset, safeShoulder, 28, delta);
     } else {
       this.currentShoulderOffset = damp(this.currentShoulderOffset, safeShoulder, 12, delta);
@@ -509,7 +759,48 @@ export class PlayerCamera implements Subsystem {
 
     this.aimPivotPos
       .copy(this.pivotPos)
-      .addScaledVector(this.probeRight, this.currentShoulderOffset);
+      .addScaledVector(this.probeRight, this.currentShoulderOffset + bobHorizontal);
+    this.aimPivotPos.y += bobVertical;
+
+    // Anti-wall-clipping clearance around the eye camera when in FPS/scoped view near walls
+    if (thirdPersonWeight < 0.45) {
+      const minClear = 0.24;
+      const dirsX = [this.probeForward.x, -this.probeForward.x, this.probeRight.x, -this.probeRight.x];
+      const dirsZ = [this.probeForward.z, -this.probeForward.z, this.probeRight.z, -this.probeRight.z];
+      if (world.getSafeCameraDistance) {
+        const probeMax = 0.30;
+        for (let d = 0; d < 4; d++) {
+          this.wallProbeDir.set(dirsX[d], 0, dirsZ[d]);
+          const safeD = world.getSafeCameraDistance(
+            this.aimPivotPos,
+            this.wallProbeDir,
+            probeMax,
+            this.probeRight,
+            this.worldUp,
+            1,
+          );
+          if (safeD < minClear) {
+            const pushBack = Math.min(0.22, minClear - safeD);
+            this.aimPivotPos.addScaledVector(this.wallProbeDir, -pushBack);
+          }
+        }
+      } else {
+        const meshes = world.getCameraCollisionMeshes() as THREE.Object3D[];
+        if (meshes.length > 0) {
+          this.raycaster.near = 0.01;
+          this.raycaster.far = minClear;
+          for (let d = 0; d < 4; d++) {
+            this.wallProbeDir.set(dirsX[d], 0, dirsZ[d]);
+            this.raycaster.set(this.aimPivotPos, this.wallProbeDir);
+            const hits = this.raycaster.intersectObjects(meshes, false);
+            if (hits.length > 0 && hits[0].distance < minClear) {
+              const pushBack = minClear - hits[0].distance;
+              this.aimPivotPos.addScaledVector(this.wallProbeDir, -pushBack);
+            }
+          }
+        }
+      }
+    }
 
     const horiz = Math.cos(this.pitch) * this.desiredDistance;
     const vert = Math.sin(this.pitch) * this.desiredDistance;
@@ -525,7 +816,7 @@ export class PlayerCamera implements Subsystem {
     const desiredLen = SCRATCH_VEC3_A.length();
     let safeDistance = this.desiredDistance;
 
-    if (desiredLen > 0.001) {
+    if (desiredLen > 0.001 && thirdPersonWeight > 0.02) {
       SCRATCH_VEC3_B.copy(SCRATCH_VEC3_A).divideScalar(desiredLen);
       this.probeUp.crossVectors(this.probeRight, SCRATCH_VEC3_B).normalize();
 
@@ -575,8 +866,9 @@ export class PlayerCamera implements Subsystem {
       this.currentDistance = damp(this.currentDistance, safeDistance, 8, delta);
     }
 
-    // Blend camera distance cleanly from 3rd-person orbit to first-person optical scope eye anchor
-    const effectiveDistance = this.currentDistance * (1 - this.scopeBlend) + 0.02 * this.scopeBlend;
+    // Blend camera distance cleanly between TPS orbit and FPS / ADS eye anchor
+    const effectiveDistance =
+      this.currentDistance * thirdPersonWeight + 0.02 * (1 - thirdPersonWeight);
 
     const forwardX = -Math.sin(this.yaw) * Math.cos(this.pitch);
     const forwardY = -Math.sin(this.pitch);
@@ -590,7 +882,11 @@ export class PlayerCamera implements Subsystem {
     if (clampedDistance > 0.25) {
       const minTerrainY = world.getGroundHeightAt(finalX, finalZ, playerPos.y + 0.4) + 0.28;
       if (finalY < minTerrainY && forwardY > 0.02) {
-        clampedDistance = clamp((this.aimPivotPos.y - minTerrainY) / forwardY, 0.22, clampedDistance);
+        clampedDistance = clamp(
+          (this.aimPivotPos.y - minTerrainY) / forwardY,
+          0.22,
+          clampedDistance,
+        );
         finalX = this.aimPivotPos.x - forwardX * clampedDistance;
         finalZ = this.aimPivotPos.z - forwardZ * clampedDistance;
         finalY = this.aimPivotPos.y - forwardY * clampedDistance;
@@ -603,12 +899,25 @@ export class PlayerCamera implements Subsystem {
         if (ceilingY < Number.POSITIVE_INFINITY && playerPos.y < ceilingY) {
           const maxCeilingY = ceilingY - 0.24;
           if (finalY > maxCeilingY && forwardY < -0.02) {
-            clampedDistance = clamp((this.aimPivotPos.y - maxCeilingY) / forwardY, 0.22, clampedDistance);
+            clampedDistance = clamp(
+              (this.aimPivotPos.y - maxCeilingY) / forwardY,
+              0.22,
+              clampedDistance,
+            );
             finalX = this.aimPivotPos.x - forwardX * clampedDistance;
             finalZ = this.aimPivotPos.z - forwardZ * clampedDistance;
             finalY = this.aimPivotPos.y - forwardY * clampedDistance;
           }
           finalY = Math.min(finalY, maxCeilingY);
+        }
+      }
+    } else {
+      const safeMinTerrainY = world.getGroundHeightAt(finalX, finalZ, playerPos.y + 0.4) + 0.28;
+      finalY = Math.max(safeMinTerrainY, finalY);
+      if (world.getCeilingHeightAt) {
+        const ceilingY = world.getCeilingHeightAt(finalX, finalZ, playerPos.y);
+        if (ceilingY < Number.POSITIVE_INFINITY && playerPos.y < ceilingY) {
+          finalY = Math.min(finalY, ceilingY - 0.2);
         }
       }
     }
@@ -649,3 +958,4 @@ export class PlayerCamera implements Subsystem {
     // No DOM listeners directly attached
   }
 }
+

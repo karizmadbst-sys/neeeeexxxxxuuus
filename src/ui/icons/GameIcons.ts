@@ -1008,6 +1008,33 @@ export function getPlusIconSvg(): string {
   );
 }
 
+export function getCameraPerspectiveSvg(perspective: 'fps' | 'tps'): string {
+  if (perspective === 'fps') {
+    return svgWrap(
+      '0 0 24 24',
+      `<path d="M2.5 12s3.8-6 9.5-6 9.5 6 9.5 6-3.8 6-9.5 6-9.5-6-9.5-6z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+       <circle cx="12" cy="12" r="2.8" fill="#38bdf8" stroke="currentColor" stroke-width="1.3"/>
+       <path d="M12 3.2v2.1M12 18.7v2.1" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round"/>`,
+    );
+  }
+  return svgWrap(
+    '0 0 24 24',
+    `<circle cx="9.2" cy="7.2" r="2.6" stroke="currentColor" stroke-width="1.8"/>
+     <path d="M4.2 19c0-2.9 2.2-4.8 5-4.8s5 1.9 5 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+     <rect x="14.5" y="7.2" width="6.5" height="4.8" rx="1.2" stroke="#f59e0b" stroke-width="1.6"/>
+     <path d="M14.5 9.6l-2.6-1.4" stroke="#f59e0b" stroke-width="1.5" stroke-linecap="round"/>`,
+  );
+}
 
-
-
+export function getShoulderSwapSvg(side: 'right' | 'left'): string {
+  const arrow =
+    side === 'right'
+      ? `<path d="M6 17h11m0 0l-2.8-2.6M17 17l-2.8 2.6" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+      : `<path d="M18 17H7m0 0l2.8-2.6M7 17l2.8 2.6" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return svgWrap(
+    '0 0 24 24',
+    `<circle cx="12" cy="6.6" r="2.4" stroke="currentColor" stroke-width="1.8"/>
+     <path d="M7.2 13.5c1-1.9 2.7-2.9 4.8-2.9s3.8 1 4.8 2.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+     ${arrow}`,
+  );
+}

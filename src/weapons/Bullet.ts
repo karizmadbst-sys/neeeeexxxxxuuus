@@ -3,7 +3,7 @@ import type { AbilityModifiers } from '../characters/CharacterAbility';
 import type { QualityPreset, Subsystem } from '../core/Types';
 import { DamageSystem, type DamageCalculationResult } from './DamageSystem';
 import type { HitDetection, HitSegmentResult } from './HitDetection';
-import type { WeaponDefinition } from './WeaponData';
+import type { ImpactSurfaceType, WeaponDefinition } from './WeaponData';
 
 export interface BulletHitNotification {
   targetName: string;
@@ -14,6 +14,15 @@ export interface BulletHitNotification {
   hx?: number;
   hy?: number;
   hz?: number;
+}
+
+export interface SurfaceImpactEvent {
+  surface: ImpactSurfaceType;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  distance: number;
+  isHeadshot: boolean;
+  hasTarget: boolean;
 }
 
 export interface RemoteHitClaim {
@@ -43,6 +52,12 @@ interface BulletSlot {
   velocity: THREE.Vector3;
   distanceTraveled: number;
   maxDistance: number;
+  gravityMps2: number;
+  dragCoeff: number;
+  showTracer: boolean;
+  tracerColorHex: number;
+  tracerWidthScale: number;
+  tracerLengthScale: number;
   weapon: WeaponDefinition | null;
   attackerModifiers?: Readonly<Partial<AbilityModifiers>>;
 }
@@ -60,14 +75,18 @@ interface ShellSlot {
 interface SparkSlot {
   active: boolean;
   position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  gravity: number;
   age: number;
   maxAge: number;
-  isCritical: boolean;
+  colorHex: number;
+  baseScale: number;
 }
 
 const MAX_BULLETS = 96;
 const MAX_SHELLS = 64;
-const MAX_SPARKS = 48;
+const MAX_SPARKS = 96;
+const TRACER_MIN_DIST_M = 1.6;
 
 export class BulletSystem implements Subsystem {
   readonly root = new THREE.Group();
@@ -75,16 +94,22 @@ export class BulletSystem implements Subsystem {
   private readonly bullets: BulletSlot[] = [];
   private readonly shells: ShellSlot[] = [];
   private readonly sparks: SparkSlot[] = [];
+  private readonly shotCounterByWeapon = new Map<string, number>();
 
   private readonly bulletMesh: THREE.InstancedMesh;
   private readonly shellMesh: THREE.InstancedMesh;
   private readonly sparkMesh: THREE.InstancedMesh;
   private readonly muzzleFlashMesh: THREE.Mesh;
+  private readonly muzzleSmokeMesh: THREE.Mesh;
+  private readonly muzzleSmokeMat: THREE.MeshBasicMaterial;
 
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
 
   private muzzleFlashTimer = 0;
+  private muzzleSmokeTimer = 0;
+  private muzzleSmokeMaxTimer = 0.22;
+  private muzzleSmokeScale = 1;
   private enableShellCasings = true;
   private maxActiveShells = MAX_SHELLS;
   private maxActiveSparks = MAX_SPARKS;
@@ -95,6 +120,8 @@ export class BulletSystem implements Subsystem {
   private readonly scratchScale = new THREE.Vector3(1, 1, 1);
   private readonly scratchForward = new THREE.Vector3(0, 0, 1);
   private readonly scratchDir = new THREE.Vector3();
+  private readonly scratchTangentA = new THREE.Vector3();
+  private readonly scratchTangentB = new THREE.Vector3();
   private readonly scratchColor = new THREE.Color();
   private readonly hitOut: HitSegmentResult = {
     hit: false,
@@ -103,16 +130,18 @@ export class BulletSystem implements Subsystem {
     distance: 0,
     target: null,
     isHeadshot: false,
+    surfaceType: 'concrete',
   };
 
   private onHitCallback?: (notification: BulletHitNotification) => void;
   private onRemoteHitClaimCallback?: (claim: RemoteHitClaim) => boolean;
+  private onSurfaceImpactCallback?: (event: SurfaceImpactEvent) => void;
 
   constructor() {
-    // 1. Pooled tracer bullets
-    const tracerGeo = new THREE.BoxGeometry(0.036, 0.036, 0.72);
+    // 1. Pooled selective tapered bullet tracers
+    const tracerGeo = new THREE.BoxGeometry(0.015, 0.015, 0.58);
     const tracerMat = new THREE.MeshBasicMaterial({
-      color: 0xfde047,
+      color: 0xffffff,
     });
     this.bulletMesh = new THREE.InstancedMesh(tracerGeo, tracerMat, MAX_BULLETS);
     this.bulletMesh.frustumCulled = false;
@@ -129,8 +158,8 @@ export class BulletSystem implements Subsystem {
     this.shellMesh.frustumCulled = false;
     this.shellMesh.count = 0;
 
-    // 3. Pooled impact sparks
-    const sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
+    // 3. Pooled surface impact sparks / shards / debris
+    const sparkGeo = new THREE.OctahedronGeometry(0.085, 0);
     const sparkMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
     });
@@ -138,18 +167,34 @@ export class BulletSystem implements Subsystem {
     this.sparkMesh.frustumCulled = false;
     this.sparkMesh.count = 0;
 
-    // 4. Muzzle flash star mesh
-    const flashGeo = new THREE.OctahedronGeometry(0.16, 0);
+    // 4. Muzzle flash star mesh + subtle barrel smoke puff
+    const flashGeo = new THREE.OctahedronGeometry(0.15, 0);
     const flashMat = new THREE.MeshBasicMaterial({
       color: 0xfdba74,
     });
     this.muzzleFlashMesh = new THREE.Mesh(flashGeo, flashMat);
     this.muzzleFlashMesh.visible = false;
 
-    this.ownedGeometries.push(tracerGeo, shellGeo, sparkGeo, flashGeo);
-    this.ownedMaterials.push(tracerMat, shellMat, sparkMat, flashMat);
+    const smokeGeo = new THREE.DodecahedronGeometry(0.11, 0);
+    this.muzzleSmokeMat = new THREE.MeshBasicMaterial({
+      color: 0xd1d5db,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    this.muzzleSmokeMesh = new THREE.Mesh(smokeGeo, this.muzzleSmokeMat);
+    this.muzzleSmokeMesh.visible = false;
 
-    this.root.add(this.bulletMesh, this.shellMesh, this.sparkMesh, this.muzzleFlashMesh);
+    this.ownedGeometries.push(tracerGeo, shellGeo, sparkGeo, flashGeo, smokeGeo);
+    this.ownedMaterials.push(tracerMat, shellMat, sparkMat, flashMat, this.muzzleSmokeMat);
+
+    this.root.add(
+      this.bulletMesh,
+      this.shellMesh,
+      this.sparkMesh,
+      this.muzzleFlashMesh,
+      this.muzzleSmokeMesh,
+    );
 
     for (let i = 0; i < MAX_BULLETS; i++) {
       this.bullets.push({
@@ -160,6 +205,12 @@ export class BulletSystem implements Subsystem {
         velocity: new THREE.Vector3(),
         distanceTraveled: 0,
         maxDistance: 100,
+        gravityMps2: 9.81,
+        dragCoeff: 0.16,
+        showTracer: true,
+        tracerColorHex: 0xfde047,
+        tracerWidthScale: 1,
+        tracerLengthScale: 1,
         weapon: null,
       });
     }
@@ -180,9 +231,12 @@ export class BulletSystem implements Subsystem {
       this.sparks.push({
         active: false,
         position: new THREE.Vector3(),
+        velocity: new THREE.Vector3(),
+        gravity: 9.81,
         age: 0,
         maxAge: 0.16,
-        isCritical: false,
+        colorHex: 0xfde047,
+        baseScale: 1,
       });
     }
   }
@@ -195,6 +249,10 @@ export class BulletSystem implements Subsystem {
     this.onRemoteHitClaimCallback = cb;
   }
 
+  setOnSurfaceImpactCallback(cb?: (event: SurfaceImpactEvent) => void): void {
+    this.onSurfaceImpactCallback = cb;
+  }
+
   notifyHit(notification: BulletHitNotification): void {
     this.onHitCallback?.(notification);
   }
@@ -203,8 +261,13 @@ export class BulletSystem implements Subsystem {
     return this.onRemoteHitClaimCallback?.(claim) ?? false;
   }
 
-  spawnImpactSparkPublic(point: THREE.Vector3, isCritical: boolean): void {
-    this.spawnImpactSpark(point, isCritical);
+  spawnImpactSparkPublic(
+    point: THREE.Vector3,
+    isCritical: boolean,
+    surface: ImpactSurfaceType = 'player',
+  ): void {
+    this.scratchDir.set(0, 1, 0);
+    this.spawnSurfaceImpact(point, this.scratchDir, surface, isCritical);
   }
 
   setQualityPreset(quality: QualityPreset): void {
@@ -212,10 +275,11 @@ export class BulletSystem implements Subsystem {
       this.enableShellCasings = false;
       this.enableMuzzleFlash = false;
       this.maxActiveShells = 0;
-      this.maxActiveSparks = 16;
+      this.maxActiveSparks = 24;
       this.shellMesh.visible = false;
       this.shellMesh.count = 0;
       this.muzzleFlashMesh.visible = false;
+      this.muzzleSmokeMesh.visible = false;
       for (let i = 0; i < MAX_SHELLS; i++) {
         this.shells[i].active = false;
       }
@@ -223,7 +287,7 @@ export class BulletSystem implements Subsystem {
       this.enableShellCasings = true;
       this.enableMuzzleFlash = true;
       this.maxActiveShells = 32;
-      this.maxActiveSparks = 32;
+      this.maxActiveSparks = 56;
       this.shellMesh.visible = true;
     } else {
       this.enableShellCasings = true;
@@ -240,6 +304,13 @@ export class BulletSystem implements Subsystem {
     weapon: WeaponDefinition,
     attackerModifiers?: Readonly<Partial<AbilityModifiers>>,
   ): void {
+    const ballistics = weapon.ballistics;
+    const prevShots = this.shotCounterByWeapon.get(weapon.id) ?? 0;
+    const shotNum = prevShots + 1;
+    this.shotCounterByWeapon.set(weapon.id, shotNum);
+    const tracerEveryN = Math.max(1, ballistics.tracerEveryN);
+    const showTracer = (shotNum - 1) % tracerEveryN === 0;
+
     for (let i = 0; i < MAX_BULLETS; i++) {
       const slot = this.bullets[i];
       if (!slot.active) {
@@ -250,6 +321,12 @@ export class BulletSystem implements Subsystem {
         slot.velocity.copy(direction).normalize().multiplyScalar(weapon.bulletSpeed);
         slot.distanceTraveled = 0;
         slot.maxDistance = weapon.range * 1.15;
+        slot.gravityMps2 = ballistics.gravityMps2;
+        slot.dragCoeff = ballistics.dragCoeff;
+        slot.showTracer = showTracer;
+        slot.tracerColorHex = ballistics.tracerColorHex;
+        slot.tracerWidthScale = ballistics.tracerWidthScale;
+        slot.tracerLengthScale = ballistics.tracerLengthScale;
         slot.weapon = weapon;
         slot.attackerModifiers = attackerModifiers;
         return;
@@ -268,6 +345,14 @@ export class BulletSystem implements Subsystem {
     this.muzzleFlashMesh.scale.set(scale, scale, scale * 1.5);
     this.muzzleFlashMesh.visible = true;
     this.muzzleFlashTimer = 0.045;
+
+    this.muzzleSmokeMesh.position.copy(worldPos);
+    this.muzzleSmokeScale = Math.max(0.45, scale * 0.82);
+    this.muzzleSmokeMesh.scale.setScalar(this.muzzleSmokeScale);
+    this.muzzleSmokeMesh.visible = true;
+    this.muzzleSmokeMaxTimer = 0.22;
+    this.muzzleSmokeTimer = this.muzzleSmokeMaxTimer;
+    this.muzzleSmokeMat.opacity = 0.28;
   }
 
   spawnShellCasing(worldPos: THREE.Vector3, ejectDir: THREE.Vector3): void {
@@ -291,66 +376,222 @@ export class BulletSystem implements Subsystem {
     }
   }
 
-  private spawnImpactSpark(point: THREE.Vector3, isCritical: boolean): void {
+  private allocSparkSlot(): SparkSlot | null {
     for (let i = 0; i < this.maxActiveSparks; i++) {
       const sp = this.sparks[i];
-      if (!sp.active) {
-        sp.active = true;
-        sp.position.copy(point);
-        sp.age = 0;
-        sp.maxAge = isCritical ? 0.22 : 0.14;
-        sp.isCritical = isCritical;
-        return;
-      }
+      if (!sp.active) return sp;
+    }
+    return null;
+  }
+
+  spawnSurfaceImpact(
+    point: THREE.Vector3,
+    normal: THREE.Vector3,
+    surface: ImpactSurfaceType,
+    isCritical = false,
+  ): void {
+    // Build orthonormal basis around impact surface normal (zero allocations)
+    this.scratchDir.copy(normal);
+    if (this.scratchDir.lengthSq() < 1e-4) {
+      this.scratchDir.set(0, 1, 0);
+    } else {
+      this.scratchDir.normalize();
+    }
+    if (Math.abs(this.scratchDir.y) < 0.9) {
+      this.scratchTangentA.set(0, 1, 0).cross(this.scratchDir).normalize();
+    } else {
+      this.scratchTangentA.set(1, 0, 0).cross(this.scratchDir).normalize();
+    }
+    this.scratchTangentB.crossVectors(this.scratchDir, this.scratchTangentA).normalize();
+
+    let count = 4;
+    let speedMin = 2.2;
+    let speedMax = 4.8;
+    let gravity = 9.81;
+    let maxAge = 0.2;
+    let baseScale = 0.85;
+    let colorA = 0xd6d3d1;
+    let colorB = 0xa8a29e;
+
+    switch (surface) {
+      case 'metal':
+        count = 6;
+        speedMin = 4.2;
+        speedMax = 8.4;
+        gravity = 12.0;
+        maxAge = 0.22;
+        baseScale = 0.82;
+        colorA = 0xfef08a;
+        colorB = 0xfb923c;
+        break;
+      case 'wood':
+        count = 5;
+        speedMin = 2.0;
+        speedMax = 4.5;
+        gravity = 11.5;
+        maxAge = 0.24;
+        baseScale = 0.95;
+        colorA = 0xb45309;
+        colorB = 0xd97706;
+        break;
+      case 'glass':
+        count = 7;
+        speedMin = 3.0;
+        speedMax = 6.2;
+        gravity = 13.5;
+        maxAge = 0.3;
+        baseScale = 0.92;
+        colorA = 0xe0f2fe;
+        colorB = 0x7dd3fc;
+        break;
+      case 'gloo':
+        count = 6;
+        speedMin = 2.6;
+        speedMax = 5.4;
+        gravity = 11.0;
+        maxAge = 0.24;
+        baseScale = 0.96;
+        colorA = 0x67e8f9;
+        colorB = 0x38bdf8;
+        break;
+      case 'dirt':
+        count = 5;
+        speedMin = 1.6;
+        speedMax = 3.8;
+        gravity = 10.5;
+        maxAge = 0.26;
+        baseScale = 1.05;
+        colorA = 0xa16207;
+        colorB = 0x78716c;
+        break;
+      case 'player':
+        count = isCritical ? 6 : 4;
+        speedMin = isCritical ? 2.8 : 1.8;
+        speedMax = isCritical ? 5.6 : 3.8;
+        gravity = 7.5;
+        maxAge = isCritical ? 0.22 : 0.16;
+        baseScale = isCritical ? 1.35 : 0.92;
+        colorA = isCritical ? 0xf97316 : 0xef4444;
+        colorB = isCritical ? 0xfde047 : 0xdc2626;
+        break;
+      case 'concrete':
+      default:
+        count = 5;
+        speedMin = 2.4;
+        speedMax = 5.0;
+        gravity = 11.0;
+        maxAge = 0.21;
+        baseScale = 0.9;
+        colorA = 0xe7e5e4;
+        colorB = 0x9ca3af;
+        break;
+    }
+
+    for (let i = 0; i < count; i++) {
+      const sp = this.allocSparkSlot();
+      if (!sp) break;
+      sp.active = true;
+      sp.position.copy(point).addScaledVector(this.scratchDir, 0.03);
+      const ang = Math.random() * Math.PI * 2;
+      const spread = 0.35 + Math.random() * 0.7;
+      const spd = speedMin + Math.random() * (speedMax - speedMin);
+      sp.velocity
+        .copy(this.scratchDir)
+        .multiplyScalar(spd)
+        .addScaledVector(this.scratchTangentA, Math.cos(ang) * spread * spd)
+        .addScaledVector(this.scratchTangentB, Math.sin(ang) * spread * spd);
+      sp.gravity = gravity;
+      sp.age = 0;
+      sp.maxAge = maxAge * (0.75 + Math.random() * 0.45);
+      sp.colorHex = i % 2 === 0 ? colorA : colorB;
+      sp.baseScale = baseScale * (0.8 + Math.random() * 0.45);
     }
   }
 
   spawnShatterBurst(x: number, y: number, z: number): void {
-    let spawned = 0;
-    for (let i = 0; i < this.maxActiveSparks && spawned < 6; i++) {
-      const sp = this.sparks[i];
-      if (!sp.active) {
-        sp.active = true;
-        sp.position.set(
-          x + (Math.random() - 0.5) * 0.72,
-          y + (Math.random() - 0.5) * 0.58,
-          z + (Math.random() - 0.5) * 0.72,
-        );
-        sp.age = 0;
-        sp.maxAge = 0.28 + Math.random() * 0.1;
-        sp.isCritical = false;
-        spawned++;
-      }
+    for (let i = 0; i < 6; i++) {
+      const sp = this.allocSparkSlot();
+      if (!sp) break;
+      sp.active = true;
+      sp.position.set(
+        x + (Math.random() - 0.5) * 0.72,
+        y + (Math.random() - 0.5) * 0.58,
+        z + (Math.random() - 0.5) * 0.72,
+      );
+      sp.velocity.set(
+        (Math.random() - 0.5) * 4.5,
+        0.8 + Math.random() * 2.5,
+        (Math.random() - 0.5) * 4.5,
+      );
+      sp.gravity = 13.5;
+      sp.age = 0;
+      sp.maxAge = 0.28 + Math.random() * 0.1;
+      sp.colorHex = i % 2 === 0 ? 0xe0f2fe : 0x7dd3fc;
+      sp.baseScale = 0.95;
     }
   }
 
   update(deltaSeconds: number, hitDetection: HitDetection): void {
-    // Muzzle flash lifetime
+    // Muzzle flash & smoke lifetime
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= deltaSeconds;
       if (this.muzzleFlashTimer <= 0) {
         this.muzzleFlashMesh.visible = false;
       }
     }
+    if (this.muzzleSmokeTimer > 0) {
+      this.muzzleSmokeTimer -= deltaSeconds;
+      if (this.muzzleSmokeTimer <= 0) {
+        this.muzzleSmokeMesh.visible = false;
+      } else {
+        const progress = 1 - this.muzzleSmokeTimer / this.muzzleSmokeMaxTimer;
+        this.muzzleSmokeMesh.position.y += 0.55 * deltaSeconds;
+        this.muzzleSmokeMesh.scale.setScalar(this.muzzleSmokeScale * (1 + progress * 1.4));
+        this.muzzleSmokeMat.opacity = 0.28 * (1 - progress);
+      }
+    }
 
-    // 1. Advance active bullets and check swept collisions
+    // 1. Advance active bullets with realistic gravity drop & air drag, check swept collisions
     let activeBulletCount = 0;
     for (let i = 0; i < MAX_BULLETS; i++) {
       const b = this.bullets[i];
       if (!b.active || !b.weapon) continue;
 
       b.prevPosition.copy(b.position);
+      b.velocity.y -= b.gravityMps2 * deltaSeconds;
+      if (b.dragCoeff > 0) {
+        b.velocity.multiplyScalar(Math.exp(-b.dragCoeff * deltaSeconds));
+      }
       b.position.addScaledVector(b.velocity, deltaSeconds);
       const stepDist = b.prevPosition.distanceTo(b.position);
       b.distanceTraveled += stepDist;
 
-      const hit = hitDetection.raycastSegment(b.prevPosition, b.position, this.hitOut);
+      const hit = hitDetection.raycastSegment(b.prevPosition, b.position, this.hitOut, {
+        shatterWindows: true,
+      });
       if (hit.hit) {
         b.active = false;
-        this.spawnImpactSpark(hit.point, hit.isHeadshot);
+        const surface: ImpactSurfaceType = hit.target
+          ? hit.target.id.startsWith('gloo:')
+            ? 'gloo'
+            : 'player'
+          : (hit.surfaceType ?? 'concrete');
+
+        this.spawnSurfaceImpact(hit.point, hit.normal, surface, hit.isHeadshot);
+        if (surface === 'glass') {
+          this.spawnShatterBurst(hit.point.x, hit.point.y, hit.point.z);
+        }
+        const totalDist = b.origin.distanceTo(hit.point);
+        this.onSurfaceImpactCallback?.({
+          surface,
+          point: hit.point,
+          normal: hit.normal,
+          distance: totalDist,
+          isHeadshot: hit.isHeadshot,
+          hasTarget: Boolean(hit.target),
+        });
 
         if (hit.target && !hit.target.isAlly) {
-          const totalDist = b.origin.distanceTo(hit.point);
           const damageResult = DamageSystem.computeDamage({
             weapon: b.weapon,
             distance: totalDist,
@@ -397,21 +638,28 @@ export class BulletSystem implements Subsystem {
         continue;
       }
 
-      if (b.distanceTraveled >= b.maxDistance) {
+      if (b.distanceTraveled >= b.maxDistance || b.velocity.lengthSq() < 9) {
         b.active = false;
         continue;
       }
 
-      this.scratchDir.copy(b.velocity).normalize();
-      this.scratchQuat.setFromUnitVectors(this.scratchForward, this.scratchDir);
-      this.scratchScale.set(1, 1, 1);
-      this.scratchMatrix.compose(b.position, this.scratchQuat, this.scratchScale);
-      this.bulletMesh.setMatrixAt(activeBulletCount, this.scratchMatrix);
-      activeBulletCount++;
+      if (b.showTracer && b.distanceTraveled >= TRACER_MIN_DIST_M) {
+        this.scratchDir.copy(b.velocity).normalize();
+        this.scratchQuat.setFromUnitVectors(this.scratchForward, this.scratchDir);
+        this.scratchScale.set(b.tracerWidthScale, b.tracerWidthScale, b.tracerLengthScale);
+        this.scratchMatrix.compose(b.position, this.scratchQuat, this.scratchScale);
+        this.bulletMesh.setMatrixAt(activeBulletCount, this.scratchMatrix);
+        this.scratchColor.setHex(b.tracerColorHex);
+        this.bulletMesh.setColorAt(activeBulletCount, this.scratchColor);
+        activeBulletCount++;
+      }
     }
     this.bulletMesh.count = activeBulletCount;
     if (activeBulletCount > 0) {
       this.bulletMesh.instanceMatrix.needsUpdate = true;
+      if (this.bulletMesh.instanceColor) {
+        this.bulletMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     // 2. Advance ejected shell casings
@@ -446,7 +694,7 @@ export class BulletSystem implements Subsystem {
       this.shellMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 3. Advance impact sparks
+    // 3. Advance directional impact sparks / debris / shards
     let activeSparkCount = 0;
     for (let i = 0; i < MAX_SPARKS; i++) {
       const sp = this.sparks[i];
@@ -456,13 +704,15 @@ export class BulletSystem implements Subsystem {
         sp.active = false;
         continue;
       }
+      sp.velocity.y -= sp.gravity * deltaSeconds;
+      sp.position.addScaledVector(sp.velocity, deltaSeconds);
       const fade = 1 - sp.age / sp.maxAge;
-      const scaleVal = (sp.isCritical ? 1.8 : 1.0) * fade;
+      const scaleVal = sp.baseScale * fade;
       this.scratchQuat.identity();
       this.scratchScale.setScalar(scaleVal);
       this.scratchMatrix.compose(sp.position, this.scratchQuat, this.scratchScale);
       this.sparkMesh.setMatrixAt(activeSparkCount, this.scratchMatrix);
-      this.scratchColor.setHex(sp.isCritical ? 0xf97316 : 0xfde047);
+      this.scratchColor.setHex(sp.colorHex);
       this.sparkMesh.setColorAt(activeSparkCount, this.scratchColor);
       activeSparkCount++;
     }
@@ -479,11 +729,14 @@ export class BulletSystem implements Subsystem {
     for (const b of this.bullets) b.active = false;
     for (const s of this.shells) s.active = false;
     for (const sp of this.sparks) sp.active = false;
+    this.shotCounterByWeapon.clear();
     this.bulletMesh.count = 0;
     this.shellMesh.count = 0;
     this.sparkMesh.count = 0;
     this.muzzleFlashMesh.visible = false;
     this.muzzleFlashTimer = 0;
+    this.muzzleSmokeMesh.visible = false;
+    this.muzzleSmokeTimer = 0;
   }
 
   dispose(): void {

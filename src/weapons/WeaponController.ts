@@ -93,6 +93,9 @@ export class WeaponController {
     aimRayDir: THREE.Vector3;
     isAiming: boolean;
     isFirstPersonScoped?: boolean;
+    isFirstPersonCamera?: boolean;
+    fpsMuzzlePosOverride?: THREE.Vector3 | null;
+    fpsEjectPosOverride?: THREE.Vector3 | null;
     triggerHeld: boolean;
     triggerJustPressed: boolean;
     modifiers: Readonly<Partial<AbilityModifiers>>;
@@ -105,6 +108,9 @@ export class WeaponController {
       aimRayDir,
       isAiming,
       isFirstPersonScoped = false,
+      isFirstPersonCamera = false,
+      fpsMuzzlePosOverride = null,
+      fpsEjectPosOverride = null,
       modifiers,
     } = params;
     if (!player.isAlive) return false;
@@ -167,10 +173,11 @@ export class WeaponController {
     weapon.consumeRound(this.unlimitedAmmo);
 
     // Prevent camera-boom geometry behind the player character from intercepting the aim ray
+    const isEyeView = isFirstPersonScoped || isFirstPersonCamera;
     this.playerCenter.set(player.position.x, player.position.y + 1.42, player.position.z);
     this.tempVec.copy(this.playerCenter).sub(aimRayOrigin);
     const playerPlaneDist = Math.max(0, this.tempVec.dot(aimRayDir));
-    const safeNearDist = isFirstPersonScoped ? 0.15 : Math.max(0.25, playerPlaneDist + 0.24);
+    const safeNearDist = isEyeView ? 0.14 : Math.max(0.25, playerPlaneDist + 0.24);
 
     // Resolve exact world target point along camera center ray
     this.hitDetection.resolveAimTargetPoint(
@@ -186,14 +193,25 @@ export class WeaponController {
       this.tempVec.copy(this.aimTargetPoint).sub(aimRayOrigin).dot(aimRayDir),
     );
 
-    weapon.mesh.updateWorldMatrix(true, true);
-    weapon.muzzleAnchor.getWorldPosition(this.muzzleWorldPos);
-    weapon.ejectionAnchor.getWorldPosition(this.ejectWorldPos);
+    if (isFirstPersonCamera && fpsMuzzlePosOverride) {
+      this.muzzleWorldPos.copy(fpsMuzzlePosOverride);
+      if (fpsEjectPosOverride) {
+        this.ejectWorldPos.copy(fpsEjectPosOverride);
+      } else {
+        this.ejectWorldPos.copy(fpsMuzzlePosOverride);
+      }
+    } else {
+      weapon.mesh.updateWorldMatrix(true, true);
+      weapon.muzzleAnchor.getWorldPosition(this.muzzleWorldPos);
+      weapon.ejectionAnchor.getWorldPosition(this.ejectWorldPos);
+    }
 
-    if (isFirstPersonScoped) {
-      // Spawn straight along the scope optic axis strictly behind aimTargetPoint
-      const scopeDist = Math.min(0.32, Math.max(0.05, targetRayDist - 0.12));
-      this.scopeShotOrigin.copy(aimRayOrigin).addScaledVector(aimRayDir, scopeDist);
+    if (isEyeView) {
+      // Spawn straight along the camera eye axis strictly behind aimTargetPoint (zero parallax in FPS & ADS)
+      const eyeDist = isFirstPersonScoped
+        ? Math.min(0.32, Math.max(0.05, targetRayDist - 0.12))
+        : Math.min(0.45, Math.max(0.08, targetRayDist - 0.12));
+      this.scopeShotOrigin.copy(aimRayOrigin).addScaledVector(aimRayDir, eyeDist);
     } else {
       // Ensure shots always originate ahead of camera/player backplane AND strictly behind aimTargetPoint
       this.tempVec.copy(this.muzzleWorldPos).sub(aimRayOrigin);
@@ -268,11 +286,7 @@ export class WeaponController {
     // Muzzle flash, shell ejection, shooting sound, recoil, bolt-action cycling, and shoot animation
     if (!isFirstPersonScoped) {
       const flashScale =
-        weapon.definition.type === 'SHOTGUN'
-          ? 1.5
-          : weapon.definition.type === 'SNIPER'
-            ? 1.35
-            : 1.0;
+        weapon.definition.ballistics.muzzleFlashScale * (isFirstPersonCamera ? 0.65 : 1.0);
       this.bulletSystem.triggerMuzzleFlash(this.muzzleWorldPos, flashScale);
     }
 

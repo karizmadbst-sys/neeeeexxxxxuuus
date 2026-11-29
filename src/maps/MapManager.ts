@@ -3,7 +3,12 @@ import type { AssetManager } from '../core/AssetManager';
 import type { SceneManager } from '../core/SceneManager';
 import type { DeviceProfile, QualityPreset, Subsystem } from '../core/Types';
 import { i18n } from '../i18n/I18nManager';
-import type { PlayerCollisionWorld, ZiplineRidePlan } from '../player/IPlayerController';
+import type {
+  EnvironmentRaycastOptions,
+  PlayerCollisionWorld,
+  ZiplineRidePlan,
+} from '../player/IPlayerController';
+import type { ImpactSurfaceType } from '../weapons/IWeaponSystem';
 import { clamp, damp } from '../utils/MathUtils';
 import {
   evaluateWalkableSurfaceY,
@@ -2348,6 +2353,7 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
     far: number,
     outPoint: THREE.Vector3 | null,
     outNormal: THREE.Vector3 | null,
+    options?: EnvironmentRaycastOptions,
   ): number {
     const activeMap = this.activeMap;
     if (!activeMap || far <= near) return Number.POSITIVE_INFINITY;
@@ -2365,12 +2371,16 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
     let bestNx = 0;
     let bestNy = 1;
     let bestNz = 0;
+    let bestSurface: ImpactSurfaceType = 'concrete';
+    let hitWindowIdx = -1;
+    const allowWindowShatter = Boolean(options?.shatterWindows);
 
     const boxes = activeMap.volumeColliders;
     const surfaces = activeMap.walkableSurfaces;
     const circles = activeMap.circleColliders;
     const rocks = activeMap.rockColliders;
     const doors = activeMap.doors;
+    const windows = activeMap.windows;
     const rockHitNormal = { nx: 0, ny: 1, nz: 0 };
 
     const stamp = ++this.queryStampCounter;
@@ -2414,6 +2424,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
             bestNx = this.rayHitNx;
             bestNy = this.rayHitNy;
             bestNz = this.rayHitNz;
+            bestSurface = b.surface ?? 'concrete';
+            hitWindowIdx = -1;
           }
         }
       }
@@ -2437,6 +2449,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
             bestNx = this.rayHitNx;
             bestNy = this.rayHitNy;
             bestNz = this.rayHitNz;
+            bestSurface = s.surface ?? 'concrete';
+            hitWindowIdx = -1;
           }
         }
       }
@@ -2460,6 +2474,35 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
             bestNx = this.rayHitNx;
             bestNy = this.rayHitNy;
             bestNz = this.rayHitNz;
+            bestSurface = d.surface ?? 'wood';
+            hitWindowIdx = -1;
+          }
+        }
+      }
+
+      if (allowWindowShatter && windows.length > 0) {
+        const winList = this.windowGrid.get(key);
+        if (winList) {
+          for (let i = 0; i < winList.length; i++) {
+            const idx = winList[i];
+            if (this.windowStamp[idx] === stamp) continue;
+            this.windowStamp[idx] = stamp;
+            const w = windows[idx];
+            if (w.broken || this.shatteredWindows.has(w.id)) continue;
+            const hitT = this.intersectOrientedBoxRayWithNormal(
+              ox, oy, oz, dx, dy, dz,
+              w.cx, w.cz, w.halfSpan, 0.06, w.tangentX, -w.tangentZ,
+              w.sillTopY, w.lintelBottomY, minT, searchMax,
+            );
+            if (hitT !== null && hitT < bestT) {
+              bestT = hitT;
+              found = true;
+              bestNx = this.rayHitNx;
+              bestNy = this.rayHitNy;
+              bestNz = this.rayHitNz;
+              bestSurface = 'glass';
+              hitWindowIdx = idx;
+            }
           }
         }
       }
@@ -2485,6 +2528,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
           if (hitT !== null && hitT < bestT) {
             bestT = hitT;
             found = true;
+            bestSurface = 'concrete';
+            hitWindowIdx = -1;
             if (outNormal) {
               bestNx = rockHitNormal.nx;
               bestNy = rockHitNormal.ny;
@@ -2519,6 +2564,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
                 bestNx = (ox + dx * hitT - c.x) * invR;
                 bestNy = 0;
                 bestNz = (oz + dz * hitT - c.z) * invR;
+                bestSurface = c.surface ?? 'wood';
+                hitWindowIdx = -1;
               }
             }
           }
@@ -2554,6 +2601,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
           bestNx = 0;
           bestNy = 1;
           bestNz = 0;
+          bestSurface = 'concrete';
+          hitWindowIdx = -1;
         }
       }
     }
@@ -2571,6 +2620,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
         bestNx = 0;
         bestNy = 1;
         bestNz = 0;
+        bestSurface = 'dirt';
+        hitWindowIdx = -1;
       } else {
         let t = minT;
         while (t < terrainLimit) {
@@ -2599,6 +2650,8 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
             if (hi < bestT) {
               bestT = hi;
               found = true;
+              bestSurface = 'dirt';
+              hitWindowIdx = -1;
               if (outNormal) {
                 const hx = ox + dx * hi;
                 const hz = oz + dz * hi;
@@ -2627,6 +2680,19 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
 
     if (!found || bestT > far) {
       return Number.POSITIVE_INFINITY;
+    }
+
+    if (hitWindowIdx >= 0 && allowWindowShatter) {
+      const win = windows[hitWindowIdx];
+      win.broken = true;
+      this.shatteredWindows.add(win.id);
+      if (win.glassMesh) {
+        win.glassMesh.visible = false;
+      }
+    }
+
+    if (options?.outSurface) {
+      options.outSurface.value = bestSurface;
     }
 
     if (outPoint) {

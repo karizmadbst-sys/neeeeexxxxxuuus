@@ -20,17 +20,25 @@ import {
   type RemotePlayerDeltaSnapshot,
   type RemotePlayerSnapshot,
 } from './RankedTypes';
+import { clamp } from '../utils/MathUtils';
 import { updateRootMatrixWorld } from '../utils/TransformUtils';
 
 interface RemoteTracerSlot {
   active: boolean;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
+  gravityMps2: number;
+  dragCoeff: number;
+  distanceTraveled: number;
+  widthScale: number;
+  lengthScale: number;
+  colorHex: number;
   age: number;
   maxAge: number;
 }
 
 const MAX_REMOTE_TRACERS = 48;
+const REMOTE_TRACER_MIN_DIST_M = 1.6;
 
 function toCustomization(raw: RemotePlayerSnapshot['customization']): R6Customization {
   const normalized = normalizeR6Customization(
@@ -149,6 +157,8 @@ class RemotePlayerEntity implements DamageableTarget {
       isSprinting: initial.isSprinting,
       isCrouching: initial.isCrouching,
       isGrounded: initial.isGrounded,
+      isAiming: Boolean(initial.isAiming),
+      aimPitch: Number.isFinite(initial.pitch) ? clamp(initial.pitch, -1.35, 1.35) : 0,
       animationState: initial.animationState,
     };
 
@@ -222,6 +232,8 @@ class RemotePlayerEntity implements DamageableTarget {
     this.stateSnap.isCrouching = s.isCrouching;
     this.stateSnap.isSprinting = s.isSprinting;
     this.stateSnap.isGrounded = s.isGrounded;
+    this.stateSnap.isAiming = Boolean(s.isAiming);
+    this.stateSnap.aimPitch = Number.isFinite(s.pitch) ? clamp(s.pitch, -1.35, 1.35) : 0;
     this.stateSnap.animationState = s.animationState;
     this.stateSnap.weaponId = s.activeWeaponId;
 
@@ -520,6 +532,7 @@ export class RemotePlayerManager implements Subsystem {
 
   private readonly players = new Map<string, RemotePlayerEntity>();
   private readonly tracers: RemoteTracerSlot[] = [];
+  private readonly remoteShotCounters = new Map<string, number>();
   private readonly tracerMesh: THREE.InstancedMesh;
   private readonly tracerGeo: THREE.BoxGeometry;
   private readonly tracerMat: THREE.MeshBasicMaterial;
@@ -528,6 +541,7 @@ export class RemotePlayerManager implements Subsystem {
   private readonly scratchScale = new THREE.Vector3(1, 1, 1);
   private readonly scratchFwd = new THREE.Vector3(0, 0, 1);
   private readonly scratchDir = new THREE.Vector3();
+  private readonly scratchColor = new THREE.Color();
   private readonly seenIdsScratch = new Set<string>();
   private readonly radarMarkerPool: MinimapMarker[] = [];
   private readonly radarMarkersScratch: MinimapMarker[] = [];
@@ -554,18 +568,25 @@ export class RemotePlayerManager implements Subsystem {
     private readonly hitDetection: HitDetection,
     private readonly audioManager: AudioManager,
   ) {
-    this.tracerGeo = new THREE.BoxGeometry(0.04, 0.04, 0.85);
-    this.tracerMat = new THREE.MeshBasicMaterial({ color: '#fb923c' });
+    this.tracerGeo = new THREE.BoxGeometry(0.016, 0.016, 0.58);
+    this.tracerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.tracerMesh = new THREE.InstancedMesh(this.tracerGeo, this.tracerMat, MAX_REMOTE_TRACERS);
     this.tracerMesh.frustumCulled = false;
     this.tracerMesh.count = 0;
     this.root.add(this.tracerMesh);
 
     for (let i = 0; i < MAX_REMOTE_TRACERS; i++) {
+      this.tracerMesh.setColorAt(i, this.scratchColor.setHex(0xfde047));
       this.tracers.push({
         active: false,
         position: new THREE.Vector3(),
         velocity: new THREE.Vector3(),
+        gravityMps2: 9.81,
+        dragCoeff: 0.16,
+        distanceTraveled: 0,
+        widthScale: 1,
+        lengthScale: 1,
+        colorHex: 0xfde047,
         age: 0,
         maxAge: 0.45,
       });
@@ -703,8 +724,15 @@ export class RemotePlayerManager implements Subsystem {
     }
 
     const def = WEAPON_BY_ID[weaponId];
+    const ballistics = def?.ballistics;
+    const counterKey = `${shooterId}:${weaponId}`;
+    const shotNum = (this.remoteShotCounters.get(counterKey) ?? 0) + 1;
+    this.remoteShotCounters.set(counterKey, shotNum);
+    const tracerEveryN = Math.max(1, ballistics?.tracerEveryN ?? 2);
+    const showTracer = (shotNum - 1) % tracerEveryN === 0;
+
     const maxTracerDist = this.qualityPreset === 'low' ? 125 : 185;
-    if (dist <= maxTracerDist) {
+    if (showTracer && dist <= maxTracerDist) {
       for (let i = 0; i < MAX_REMOTE_TRACERS; i++) {
         const t = this.tracers[i];
         if (!t.active) {
@@ -712,8 +740,14 @@ export class RemotePlayerManager implements Subsystem {
           t.position.set(ox, oy, oz);
           const speed = def?.bulletSpeed ?? 180;
           t.velocity.set(dx, dy, dz).normalize().multiplyScalar(speed);
+          t.gravityMps2 = ballistics?.gravityMps2 ?? 9.81;
+          t.dragCoeff = ballistics?.dragCoeff ?? 0.16;
+          t.distanceTraveled = 0;
+          t.widthScale = ballistics?.tracerWidthScale ?? 0.9;
+          t.lengthScale = ballistics?.tracerLengthScale ?? 0.95;
+          t.colorHex = ballistics?.tracerColorHex ?? 0xfde047;
           t.age = 0;
-          t.maxAge = 0.55;
+          t.maxAge = 0.65;
           break;
         }
       }
@@ -907,16 +941,35 @@ export class RemotePlayerManager implements Subsystem {
         t.active = false;
         continue;
       }
+      t.velocity.y -= t.gravityMps2 * deltaSeconds;
+      if (t.dragCoeff > 0) {
+        t.velocity.multiplyScalar(Math.exp(-t.dragCoeff * deltaSeconds));
+      }
+      const speed = t.velocity.length();
+      if (speed < 10) {
+        t.active = false;
+        continue;
+      }
+      const stepDist = speed * deltaSeconds;
       t.position.addScaledVector(t.velocity, deltaSeconds);
-      this.scratchDir.copy(t.velocity).normalize();
-      this.scratchQuat.setFromUnitVectors(this.scratchFwd, this.scratchDir);
-      this.scratchMat.compose(t.position, this.scratchQuat, this.scratchScale);
-      this.tracerMesh.setMatrixAt(count, this.scratchMat);
-      count++;
+      t.distanceTraveled += stepDist;
+
+      if (t.distanceTraveled >= REMOTE_TRACER_MIN_DIST_M) {
+        this.scratchDir.copy(t.velocity).divideScalar(speed);
+        this.scratchQuat.setFromUnitVectors(this.scratchFwd, this.scratchDir);
+        this.scratchScale.set(t.widthScale, t.widthScale, t.lengthScale);
+        this.scratchMat.compose(t.position, this.scratchQuat, this.scratchScale);
+        this.tracerMesh.setMatrixAt(count, this.scratchMat);
+        this.tracerMesh.setColorAt(count, this.scratchColor.setHex(t.colorHex));
+        count++;
+      }
     }
     this.tracerMesh.count = count;
     if (count > 0) {
       this.tracerMesh.instanceMatrix.needsUpdate = true;
+      if (this.tracerMesh.instanceColor) {
+        this.tracerMesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 
@@ -927,6 +980,7 @@ export class RemotePlayerManager implements Subsystem {
       entity.dispose();
     }
     this.players.clear();
+    this.remoteShotCounters.clear();
     for (const t of this.tracers) {
       t.active = false;
     }

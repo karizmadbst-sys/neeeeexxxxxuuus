@@ -1,4 +1,10 @@
 import type * as THREE from 'three';
+import type { ImpactSurfaceType } from '../weapons/IWeaponSystem';
+
+export interface EnvironmentRaycastOptions {
+  shatterWindows?: boolean;
+  outSurface?: { value: ImpactSurfaceType };
+}
 
 export type PlayerAnimationState =
   | 'Idle'
@@ -59,6 +65,7 @@ export interface PlayerCollisionWorld {
     far: number,
     outPoint: THREE.Vector3 | null,
     outNormal: THREE.Vector3 | null,
+    options?: EnvironmentRaycastOptions,
   ): number;
   resolveHorizontalCollision(
     position: THREE.Vector3,
@@ -169,6 +176,7 @@ export interface PlayerStateSnapshot {
     normalZ: number;
   } | null;
   isAiming?: boolean;
+  aimPitch?: number;
   isLobby?: boolean;
   weaponId?: string | null;
   animationState: PlayerAnimationState;

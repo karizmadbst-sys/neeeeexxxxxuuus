@@ -285,6 +285,7 @@ export interface RemotePlayerSnapshot {
   isCrouching: boolean;
   isSprinting: boolean;
   isGrounded: boolean;
+  isAiming?: boolean;
   isAlive: boolean;
   health: number;
   maxHealth: number;
@@ -316,6 +317,7 @@ export interface RemotePlayerDeltaSnapshot {
   isCrouching: boolean;
   isSprinting: boolean;
   isGrounded: boolean;
+  isAiming?: boolean;
   isAlive: boolean;
   health: number;
   shield: number;
@@ -397,6 +399,11 @@ export interface RankedWeaponStatSpec {
   mediumRange: number;
   mediumDamageRatio: number;
   longDamageRatio: number;
+  bulletSpeed: number;
+  gravityMps2: number;
+  dragCoeff: number;
+  tracerEveryN: number;
+  tracerColorHex: number;
 }
 
 export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
@@ -413,6 +420,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 34,
     mediumDamageRatio: 0.74,
     longDamageRatio: 0.44,
+    bulletSpeed: 155,
+    gravityMps2: 12.2,
+    dragCoeff: 0.28,
+    tracerEveryN: 3,
+    tracerColorHex: 0xfef08a,
   },
   mp5: {
     id: 'mp5',
@@ -427,6 +439,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 30,
     mediumDamageRatio: 0.72,
     longDamageRatio: 0.42,
+    bulletSpeed: 165,
+    gravityMps2: 12.6,
+    dragCoeff: 0.3,
+    tracerEveryN: 3,
+    tracerColorHex: 0xfde047,
   },
   mp40: {
     id: 'mp40',
@@ -441,6 +458,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 25,
     mediumDamageRatio: 0.68,
     longDamageRatio: 0.38,
+    bulletSpeed: 148,
+    gravityMps2: 13.8,
+    dragCoeff: 0.34,
+    tracerEveryN: 3,
+    tracerColorHex: 0xfbbf24,
   },
   scar: {
     id: 'scar',
@@ -455,6 +477,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 54,
     mediumDamageRatio: 0.78,
     longDamageRatio: 0.55,
+    bulletSpeed: 210,
+    gravityMps2: 10.4,
+    dragCoeff: 0.17,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfde047,
   },
   ak24: {
     id: 'ak24',
@@ -469,6 +496,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 50,
     mediumDamageRatio: 0.76,
     longDamageRatio: 0.52,
+    bulletSpeed: 205,
+    gravityMps2: 11.2,
+    dragCoeff: 0.2,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfbbf24,
   },
   m4a1: {
     id: 'm4a1',
@@ -483,6 +515,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 52,
     mediumDamageRatio: 0.78,
     longDamageRatio: 0.52,
+    bulletSpeed: 215,
+    gravityMps2: 10.1,
+    dragCoeff: 0.16,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfef08a,
   },
   parafal: {
     id: 'parafal',
@@ -497,6 +534,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 75,
     mediumDamageRatio: 0.84,
     longDamageRatio: 0.65,
+    bulletSpeed: 245,
+    gravityMps2: 9.8,
+    dragCoeff: 0.14,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfef08a,
   },
   m1014: {
     id: 'm1014',
@@ -511,6 +553,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 15,
     mediumDamageRatio: 0.54,
     longDamageRatio: 0.22,
+    bulletSpeed: 132,
+    gravityMps2: 16.5,
+    dragCoeff: 0.56,
+    tracerEveryN: 4,
+    tracerColorHex: 0xfb923c,
   },
   m1887: {
     id: 'm1887',
@@ -525,6 +572,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 16,
     mediumDamageRatio: 0.56,
     longDamageRatio: 0.24,
+    bulletSpeed: 135,
+    gravityMps2: 16.0,
+    dragCoeff: 0.54,
+    tracerEveryN: 4,
+    tracerColorHex: 0xf97316,
   },
   awm: {
     id: 'awm',
@@ -539,6 +591,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 175,
     mediumDamageRatio: 0.94,
     longDamageRatio: 0.86,
+    bulletSpeed: 440,
+    gravityMps2: 7.4,
+    dragCoeff: 0.05,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfef9c3,
   },
   kar98k: {
     id: 'kar98k',
@@ -553,6 +610,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 150,
     mediumDamageRatio: 0.9,
     longDamageRatio: 0.78,
+    bulletSpeed: 390,
+    gravityMps2: 8.4,
+    dragCoeff: 0.07,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfef08a,
   },
   desert_eagle: {
     id: 'desert_eagle',
@@ -567,6 +629,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 34,
     mediumDamageRatio: 0.76,
     longDamageRatio: 0.48,
+    bulletSpeed: 185,
+    gravityMps2: 11.4,
+    dragCoeff: 0.22,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfbbf24,
   },
   glock: {
     id: 'glock',
@@ -581,6 +648,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 26,
     mediumDamageRatio: 0.72,
     longDamageRatio: 0.44,
+    bulletSpeed: 162,
+    gravityMps2: 13.2,
+    dragCoeff: 0.32,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfef08a,
   },
   combat_knife: {
     id: 'combat_knife',
@@ -595,6 +667,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 4.0,
     mediumDamageRatio: 1,
     longDamageRatio: 1,
+    bulletSpeed: 80,
+    gravityMps2: 9.81,
+    dragCoeff: 0,
+    tracerEveryN: 1,
+    tracerColorHex: 0xffffff,
   },
   baseball_bat: {
     id: 'baseball_bat',
@@ -609,6 +686,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 4.5,
     mediumDamageRatio: 1,
     longDamageRatio: 1,
+    bulletSpeed: 70,
+    gravityMps2: 9.81,
+    dragCoeff: 0,
+    tracerEveryN: 1,
+    tracerColorHex: 0xffffff,
   },
   fists: {
     id: 'fists',
@@ -623,6 +705,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 3.0,
     mediumDamageRatio: 1,
     longDamageRatio: 1,
+    bulletSpeed: 60,
+    gravityMps2: 9.81,
+    dragCoeff: 0,
+    tracerEveryN: 1,
+    tracerColorHex: 0xffffff,
   },
   famas: {
     id: 'famas',
@@ -637,6 +724,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 52,
     mediumDamageRatio: 0.77,
     longDamageRatio: 0.52,
+    bulletSpeed: 220,
+    gravityMps2: 10.2,
+    dragCoeff: 0.16,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfde047,
   },
   aug: {
     id: 'aug',
@@ -651,6 +743,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 56,
     mediumDamageRatio: 0.8,
     longDamageRatio: 0.56,
+    bulletSpeed: 225,
+    gravityMps2: 9.9,
+    dragCoeff: 0.15,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfef08a,
   },
   groza: {
     id: 'groza',
@@ -665,6 +762,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 53,
     mediumDamageRatio: 0.78,
     longDamageRatio: 0.54,
+    bulletSpeed: 215,
+    gravityMps2: 10.8,
+    dragCoeff: 0.19,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfbbf24,
   },
   an94: {
     id: 'an94',
@@ -679,6 +781,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 54,
     mediumDamageRatio: 0.78,
     longDamageRatio: 0.55,
+    bulletSpeed: 222,
+    gravityMps2: 10.0,
+    dragCoeff: 0.16,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfef08a,
   },
   vector: {
     id: 'vector',
@@ -693,6 +800,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 24,
     mediumDamageRatio: 0.68,
     longDamageRatio: 0.36,
+    bulletSpeed: 158,
+    gravityMps2: 14.2,
+    dragCoeff: 0.36,
+    tracerEveryN: 3,
+    tracerColorHex: 0xfef08a,
   },
   p90: {
     id: 'p90',
@@ -707,6 +819,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 31,
     mediumDamageRatio: 0.72,
     longDamageRatio: 0.42,
+    bulletSpeed: 170,
+    gravityMps2: 11.8,
+    dragCoeff: 0.26,
+    tracerEveryN: 3,
+    tracerColorHex: 0xfde68a,
   },
   thompson: {
     id: 'thompson',
@@ -721,6 +838,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 28,
     mediumDamageRatio: 0.7,
     longDamageRatio: 0.4,
+    bulletSpeed: 152,
+    gravityMps2: 14.6,
+    dragCoeff: 0.35,
+    tracerEveryN: 3,
+    tracerColorHex: 0xf59e0b,
   },
   spas12: {
     id: 'spas12',
@@ -735,6 +857,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 16,
     mediumDamageRatio: 0.55,
     longDamageRatio: 0.24,
+    bulletSpeed: 134,
+    gravityMps2: 16.8,
+    dragCoeff: 0.58,
+    tracerEveryN: 4,
+    tracerColorHex: 0xfb923c,
   },
   double_barrel: {
     id: 'double_barrel',
@@ -749,6 +876,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 15,
     mediumDamageRatio: 0.54,
     longDamageRatio: 0.22,
+    bulletSpeed: 132,
+    gravityMps2: 17.5,
+    dragCoeff: 0.62,
+    tracerEveryN: 4,
+    tracerColorHex: 0xf97316,
   },
   m24: {
     id: 'm24',
@@ -763,6 +895,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 165,
     mediumDamageRatio: 0.92,
     longDamageRatio: 0.83,
+    bulletSpeed: 420,
+    gravityMps2: 7.8,
+    dragCoeff: 0.06,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfef9c3,
   },
   svd: {
     id: 'svd',
@@ -777,6 +914,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 115,
     mediumDamageRatio: 0.86,
     longDamageRatio: 0.72,
+    bulletSpeed: 340,
+    gravityMps2: 9.2,
+    dragCoeff: 0.1,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfde047,
   },
   vss: {
     id: 'vss',
@@ -791,6 +933,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 82,
     mediumDamageRatio: 0.82,
     longDamageRatio: 0.62,
+    bulletSpeed: 265,
+    gravityMps2: 14.2,
+    dragCoeff: 0.18,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfbbf24,
   },
   dragunov: {
     id: 'dragunov',
@@ -805,6 +952,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 125,
     mediumDamageRatio: 0.88,
     longDamageRatio: 0.74,
+    bulletSpeed: 360,
+    gravityMps2: 8.9,
+    dragCoeff: 0.09,
+    tracerEveryN: 1,
+    tracerColorHex: 0xfde047,
   },
   usp: {
     id: 'usp',
@@ -819,6 +971,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 29,
     mediumDamageRatio: 0.74,
     longDamageRatio: 0.46,
+    bulletSpeed: 172,
+    gravityMps2: 12.8,
+    dragCoeff: 0.28,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfde047,
   },
   m1917: {
     id: 'm1917',
@@ -833,6 +990,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 36,
     mediumDamageRatio: 0.78,
     longDamageRatio: 0.5,
+    bulletSpeed: 195,
+    gravityMps2: 11.0,
+    dragCoeff: 0.21,
+    tracerEveryN: 1,
+    tracerColorHex: 0xf59e0b,
   },
   m249: {
     id: 'm249',
@@ -847,6 +1009,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 62,
     mediumDamageRatio: 0.8,
     longDamageRatio: 0.58,
+    bulletSpeed: 220,
+    gravityMps2: 10.6,
+    dragCoeff: 0.18,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfbbf24,
   },
   m60: {
     id: 'm60',
@@ -861,6 +1028,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 64,
     mediumDamageRatio: 0.81,
     longDamageRatio: 0.6,
+    bulletSpeed: 218,
+    gravityMps2: 10.8,
+    dragCoeff: 0.19,
+    tracerEveryN: 2,
+    tracerColorHex: 0xf59e0b,
   },
   dp28: {
     id: 'dp28',
@@ -875,6 +1047,11 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
     mediumRange: 66,
     mediumDamageRatio: 0.82,
     longDamageRatio: 0.61,
+    bulletSpeed: 224,
+    gravityMps2: 10.4,
+    dragCoeff: 0.17,
+    tracerEveryN: 2,
+    tracerColorHex: 0xfde047,
   },
 };
 
@@ -1037,6 +1214,7 @@ export interface PlayerStateUploadPayload {
   isCrouching: boolean;
   isSprinting: boolean;
   isGrounded: boolean;
+  isAiming?: boolean;
   activeWeaponId: string | null;
   armorTier: 0 | 1 | 2 | 3;
   helmetTier: 0 | 1 | 2 | 3;

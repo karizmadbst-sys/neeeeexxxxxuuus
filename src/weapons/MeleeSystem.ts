@@ -62,6 +62,18 @@ export const FISTS_WEAPON_DEF: WeaponDefinition = {
     mediumDamageRatio: 1.0,
     longDamageRatio: 1.0,
   },
+  ballistics: {
+    gravityMps2: 9.81,
+    dragCoeff: 0,
+    tracerEveryN: 1,
+    tracerWidthScale: 0.5,
+    tracerLengthScale: 0.5,
+    tracerColorHex: 0xffffff,
+    muzzleFlashScale: 0.2,
+    switchTimeSec: 0.16,
+    swayMult: 0.5,
+    recoilPattern: [[0, 1]],
+  },
 };
 
 const PUNCH_COOLDOWN_SEC = 0.36;

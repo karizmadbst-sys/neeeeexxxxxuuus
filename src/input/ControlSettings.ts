@@ -26,7 +26,9 @@ export type GameAction =
   | 'weaponSwitch'
   | 'holster'
   | 'inventory'
-  | 'minimap';
+  | 'minimap'
+  | 'togglePerspective'
+  | 'swapShoulder';
 
 export type HudActionSlotId =
   | 'fire'
@@ -158,6 +160,8 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsMap = {
   weaponSwitch: 'KeyX',
   holster: 'KeyH',
   minimap: 'KeyM',
+  togglePerspective: 'KeyT',
+  swapShoulder: 'KeyY',
 };
 
 export const KEY_BINDING_LABELS: Record<GameAction, string> = {
@@ -186,6 +190,8 @@ export const KEY_BINDING_LABELS: Record<GameAction, string> = {
   weaponSwitch: 'Switch Weapon',
   holster: 'Holster on Back / Unarm',
   minimap: 'Minimap',
+  togglePerspective: 'Switch Camera (FPS / TPS)',
+  swapShoulder: 'Swap TPS Shoulder',
 };
 
 export function createDefaultLandscapeLayout(): OrientationControlLayout {
