@@ -396,7 +396,15 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
       this.onLocalHitConfirmedCb?.(notif);
     });
     this.bulletSystem.setOnSurfaceImpactCallback((ev) => {
-      this.audioManager.playSurfaceImpact(ev.surface, ev.distance, ev.isHeadshot);
+      if (ev.surface === 'armor' || ev.surface === 'helmet') {
+        this.audioManager.playArmorImpact(
+          ev.surface === 'helmet',
+          Boolean(ev.isArmorBroken),
+          ev.distance,
+        );
+      } else {
+        this.audioManager.playSurfaceImpact(ev.surface, ev.distance, ev.isHeadshot);
+      }
     });
   }
 
@@ -481,6 +489,13 @@ export class WeaponManager implements Subsystem, IWeaponSystem {
         falloffMultiplier: 1,
         rangeBand: params.distance <= 20 ? 'CLOSE' : params.distance <= 55 ? 'MEDIUM' : 'LONG',
         isHeadshot: params.isHeadshot,
+        armorMitigatedDamage: 0,
+        armorWear: 0,
+        helmetWear: 0,
+        hitProtectedArmor: false,
+        hitProtectedHelmet: false,
+        armorBroken: false,
+        helmetBroken: false,
       },
     };
     this.hitmarkerTimer = 0.22;

@@ -514,7 +514,7 @@ export class VaultScreen {
       const emote = getEmoteById(item.emoteId);
       return emote ? getEmoteSvg(emote.iconKind, item.accentHex) : getEmoteWheelTriggerSvg();
     }
-    if (item.glooSkinId) return getGlooWallSvg();
+    if (item.glooSkinId) return getGlooWallSvg(item.accentHex);
     if (item.weaponId) return getWeaponSvg(item.weaponId, item.accentHex);
     if (item.gliderColors) return getPlayDeploySvg();
     if (item.customizationPatch) return getCustomizeIconSvg();
@@ -989,7 +989,7 @@ export class VaultScreen {
                    type="button"
                    data-action="preview-gloo-fx"
                    class="nexus-btn-secondary w-full py-2 px-3 rounded-md text-xs font-black tracking-wider uppercase min-h-[44px] border-sky-400/60 text-sky-200 hover:border-sky-300"
-                 >❄ ${i18n.t('shop.previewFx')}</button>
+                 >✦ ${i18n.t('shop.previewFx')}</button>
                  <button
                    type="button"
                    data-role="vault-action-btn"

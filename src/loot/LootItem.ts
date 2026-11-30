@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { WEAPON_BY_ID } from '../weapons/WeaponData';
 import { instantiateWeaponRig } from '../weapons/WeaponModelBuilder';
+import {
+  instantiateGroundLootModel,
+  isRealisticGroundLootId,
+} from './GroundLootModels';
 import type { LootItemDefinition } from './ILootSystem';
 import { RARITY_COLORS } from './LootData';
 
@@ -9,22 +13,33 @@ export interface LootItemMetadata {
   armorDurability?: number;
 }
 
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+function deterministicGroundYaw(x: number, z: number): number {
+  const hash = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  const frac = hash - Math.floor(hash);
+  return frac * Math.PI * 2;
+}
+
 export class LootItem {
   readonly instanceId: string;
   readonly definition: LootItemDefinition;
   readonly quantity: number;
   readonly metadata: LootItemMetadata;
+  readonly isGroundedProp: boolean;
   readonly root = new THREE.Group();
 
   collected = false;
 
   private static readonly sharedRingMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private static readonly sharedGroundedRingMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private static readonly sharedMainMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private static readonly sharedGlowMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private static sharedDarkMaterial: THREE.MeshStandardMaterial | null = null;
   private static readonly sharedGeometries = new Map<string, THREE.BufferGeometry>();
   private static readonly scratchBox = new THREE.Box3();
   private static readonly scratchCenter = new THREE.Vector3();
+  private static readonly scratchNorm = new THREE.Vector3();
 
   private static getSharedGeo(
     key: string,
@@ -38,16 +53,21 @@ export class LootItem {
     return geo;
   }
 
-  private static getRingMaterial(rarityHex: string): THREE.MeshBasicMaterial {
-    let mat = LootItem.sharedRingMaterials.get(rarityHex);
+  private static getRingMaterial(rarityHex: string, grounded = false): THREE.MeshBasicMaterial {
+    const cache = grounded ? LootItem.sharedGroundedRingMaterials : LootItem.sharedRingMaterials;
+    let mat = cache.get(rarityHex);
     if (!mat) {
       mat = new THREE.MeshBasicMaterial({
         color: rarityHex,
         transparent: true,
-        opacity: 0.72,
+        opacity: grounded ? 0.36 : 0.72,
         side: THREE.DoubleSide,
+        depthWrite: !grounded,
+        polygonOffset: grounded,
+        polygonOffsetFactor: grounded ? -2 : 0,
+        polygonOffsetUnits: grounded ? -2 : 0,
       });
-      LootItem.sharedRingMaterials.set(rarityHex, mat);
+      cache.set(rarityHex, mat);
     }
     return mat;
   }
@@ -91,7 +111,8 @@ export class LootItem {
     return LootItem.sharedDarkMaterial;
   }
 
-  private readonly visualGroup = new THREE.Group();
+  readonly surfaceGroup = new THREE.Group();
+  readonly visualGroup = new THREE.Group();
   private readonly ringMesh: THREE.Mesh;
   private readonly phaseOffset: number;
 
@@ -108,20 +129,26 @@ export class LootItem {
     this.definition = definition;
     this.quantity = quantity;
     this.metadata = { ...metadata };
+    this.isGroundedProp = isRealisticGroundLootId(definition.id);
     this.phaseOffset = (x * 0.73 + z * 0.41) % (Math.PI * 2);
 
     this.root.position.set(x, groundY, z);
 
     const rarityHex = RARITY_COLORS[definition.rarity];
 
-    const ringGeo = LootItem.getSharedGeo('ring', () => {
-      const g = new THREE.RingGeometry(0.42, 0.56, 16);
-      g.rotateX(-Math.PI / 2);
-      return g;
-    });
-    const ringMat = LootItem.getRingMaterial(rarityHex);
+    const ringGeo = LootItem.getSharedGeo(
+      this.isGroundedProp ? 'ring_grounded' : 'ring',
+      () => {
+        const g = this.isGroundedProp
+          ? new THREE.RingGeometry(0.34, 0.42, 20)
+          : new THREE.RingGeometry(0.42, 0.56, 16);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      },
+    );
+    const ringMat = LootItem.getRingMaterial(rarityHex, this.isGroundedProp);
     this.ringMesh = new THREE.Mesh(ringGeo, ringMat);
-    this.ringMesh.position.y = 0.04;
+    this.ringMesh.position.y = this.isGroundedProp ? 0.008 : 0.04;
 
     const mainMat = LootItem.getMainMaterial(definition.accentHex);
     const darkMat = LootItem.getDarkMaterial();
@@ -129,8 +156,25 @@ export class LootItem {
 
     this.buildCategoryMesh(mainMat, darkMat, glowMat);
 
-    this.visualGroup.position.y = 0.42;
-    this.root.add(this.ringMesh, this.visualGroup);
+    if (this.isGroundedProp) {
+      this.visualGroup.position.y = 0;
+      this.visualGroup.rotation.y = deterministicGroundYaw(x, z);
+    } else {
+      this.visualGroup.position.y = 0.42;
+    }
+    this.surfaceGroup.add(this.ringMesh, this.visualGroup);
+    this.root.add(this.surfaceGroup);
+  }
+
+  setSurfaceAlignment(normal: THREE.Vector3, seatOffsetY = 0): void {
+    const n = LootItem.scratchNorm.copy(normal);
+    if (n.lengthSq() < 1e-6) {
+      n.set(0, 1, 0);
+    } else {
+      n.normalize();
+    }
+    this.surfaceGroup.quaternion.setFromUnitVectors(WORLD_UP, n);
+    this.surfaceGroup.position.y = seatOffsetY;
   }
 
   private buildCategoryMesh(
@@ -138,6 +182,12 @@ export class LootItem {
     darkMat: THREE.MeshStandardMaterial,
     glowMat: THREE.MeshStandardMaterial,
   ): void {
+    if (isRealisticGroundLootId(this.definition.id)) {
+      const model = instantiateGroundLootModel(this.definition.id);
+      this.visualGroup.add(model);
+      return;
+    }
+
     switch (this.definition.category) {
       case 'weapon': {
         const weaponDef = this.definition.weaponId
@@ -169,33 +219,48 @@ export class LootItem {
         break;
       }
       case 'ammo': {
-        const boxGeo = LootItem.getSharedGeo('ammo_box', () => new THREE.BoxGeometry(0.36, 0.24, 0.26));
-        const bandGeo = LootItem.getSharedGeo('ammo_band', () => new THREE.BoxGeometry(0.38, 0.06, 0.28));
-        const box = new THREE.Mesh(boxGeo, darkMat);
-        const band = new THREE.Mesh(bandGeo, mainMat);
-        band.position.y = 0.04;
-        this.visualGroup.add(box, band);
+        const model = instantiateGroundLootModel('ammo_ar');
+        this.visualGroup.add(model);
         break;
       }
       case 'armor': {
-        const chestGeo = LootItem.getSharedGeo('armor_chest', () => new THREE.BoxGeometry(0.42, 0.46, 0.18));
-        const plateGeo = LootItem.getSharedGeo('armor_plate', () => new THREE.BoxGeometry(0.28, 0.26, 0.22));
-        const chest = new THREE.Mesh(chestGeo, darkMat);
-        const plate = new THREE.Mesh(plateGeo, glowMat);
-        this.visualGroup.add(chest, plate);
+        const vestGeo = LootItem.getSharedGeo('armor_vest', () => new THREE.BoxGeometry(0.42, 0.44, 0.18));
+        const plateGeo = LootItem.getSharedGeo('armor_plate', () => new THREE.BoxGeometry(0.34, 0.28, 0.21));
+        const strapGeo = LootItem.getSharedGeo('armor_strap', () => new THREE.BoxGeometry(0.09, 0.12, 0.19));
+        const coreGeo = LootItem.getSharedGeo('armor_core', () => new THREE.BoxGeometry(0.14, 0.08, 0.23));
+
+        const vest = new THREE.Mesh(vestGeo, mainMat);
+        const plate = new THREE.Mesh(plateGeo, darkMat);
+        plate.position.y = -0.02;
+        const leftStrap = new THREE.Mesh(strapGeo, darkMat);
+        leftStrap.position.set(-0.14, 0.24, 0);
+        const rightStrap = new THREE.Mesh(strapGeo, darkMat);
+        rightStrap.position.set(0.14, 0.24, 0);
+        const core = new THREE.Mesh(coreGeo, glowMat);
+        core.position.y = 0.06;
+        this.visualGroup.add(vest, plate, leftStrap, rightStrap, core);
         break;
       }
       case 'helmet': {
-        const domeGeo = LootItem.getSharedGeo('helmet_dome', () => new THREE.CylinderGeometry(0.2, 0.23, 0.24, 10));
-        const brimGeo = LootItem.getSharedGeo('helmet_brim', () => new THREE.BoxGeometry(0.42, 0.06, 0.44));
-        const visorGeo = LootItem.getSharedGeo('helmet_visor', () => new THREE.BoxGeometry(0.28, 0.08, 0.08));
+        const domeGeo = LootItem.getSharedGeo(
+          'helmet_dome',
+          () => new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        );
+        const rimGeo = LootItem.getSharedGeo(
+          'helmet_rim',
+          () => new THREE.CylinderGeometry(0.255, 0.26, 0.06, 14),
+        );
+        const visorGeo = LootItem.getSharedGeo(
+          'helmet_visor',
+          () => new THREE.CylinderGeometry(0.265, 0.265, 0.09, 14, 1, true, -0.78, 1.56),
+        );
         const dome = new THREE.Mesh(domeGeo, mainMat);
-        dome.position.y = 0.05;
-        const brim = new THREE.Mesh(brimGeo, darkMat);
-        brim.position.y = -0.05;
+        dome.position.y = -0.04;
+        const rim = new THREE.Mesh(rimGeo, darkMat);
+        rim.position.y = -0.04;
         const visor = new THREE.Mesh(visorGeo, glowMat);
-        visor.position.set(0, -0.01, 0.22);
-        this.visualGroup.add(dome, brim, visor);
+        visor.position.y = -0.05;
+        this.visualGroup.add(dome, rim, visor);
         break;
       }
       case 'backpack': {
@@ -249,13 +314,8 @@ export class LootItem {
         break;
       }
       case 'health': {
-        const caseGeo = LootItem.getSharedGeo('med_case', () => new THREE.BoxGeometry(0.38, 0.26, 0.24));
-        const crossHGeo = LootItem.getSharedGeo('med_cross_h', () => new THREE.BoxGeometry(0.18, 0.06, 0.26));
-        const crossVGeo = LootItem.getSharedGeo('med_cross_v', () => new THREE.BoxGeometry(0.06, 0.18, 0.26));
-        const medCase = new THREE.Mesh(caseGeo, darkMat);
-        const cH = new THREE.Mesh(crossHGeo, glowMat);
-        const cV = new THREE.Mesh(crossVGeo, glowMat);
-        this.visualGroup.add(medCase, cH, cV);
+        const model = instantiateGroundLootModel('med_kit');
+        this.visualGroup.add(model);
         break;
       }
       case 'special': {
@@ -270,21 +330,22 @@ export class LootItem {
       case 'utility':
       default: {
         if (this.definition.id === 'gloo_wall') {
-          const centerGeo = LootItem.getSharedGeo(
-            'gloo_pickup_center',
-            () => new THREE.BoxGeometry(0.28, 0.36, 0.08),
+          const coreCrystalGeo = LootItem.getSharedGeo(
+            'gloo_pickup_core',
+            () => new THREE.OctahedronGeometry(0.2, 0),
           );
-          const wingGeo = LootItem.getSharedGeo(
-            'gloo_pickup_wing',
-            () => new THREE.BoxGeometry(0.18, 0.34, 0.08),
+          const spireGeo = LootItem.getSharedGeo(
+            'gloo_pickup_spire',
+            () => new THREE.ConeGeometry(0.11, 0.38, 5),
           );
-          const center = new THREE.Mesh(centerGeo, glowMat);
-          const leftWing = new THREE.Mesh(wingGeo, mainMat);
-          leftWing.position.set(-0.2, 0, -0.05);
-          leftWing.rotation.y = 0.36;
-          const rightWing = new THREE.Mesh(wingGeo, mainMat);
-          rightWing.position.set(0.2, 0, -0.05);
-          rightWing.rotation.y = -0.36;
+          const center = new THREE.Mesh(coreCrystalGeo, glowMat);
+          center.scale.set(0.85, 1.35, 0.65);
+          const leftWing = new THREE.Mesh(spireGeo, mainMat);
+          leftWing.position.set(-0.19, -0.02, -0.04);
+          leftWing.rotation.set(0.12, 0, 0.38);
+          const rightWing = new THREE.Mesh(spireGeo, mainMat);
+          rightWing.position.set(0.19, -0.02, -0.04);
+          rightWing.rotation.set(0.12, 0, -0.38);
           this.visualGroup.add(center, leftWing, rightWing);
           break;
         }
@@ -307,7 +368,7 @@ export class LootItem {
   }
 
   update(elapsedSeconds: number): void {
-    if (this.collected) return;
+    if (this.collected || this.isGroundedProp) return;
     const t = elapsedSeconds + this.phaseOffset;
     this.visualGroup.rotation.y = t * 1.4;
     this.visualGroup.position.y = 0.42 + Math.sin(t * 2.6) * 0.07;

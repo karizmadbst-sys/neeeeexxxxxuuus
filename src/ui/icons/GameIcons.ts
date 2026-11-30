@@ -352,47 +352,96 @@ export function getAmmoSvg(ammoType: AmmoType): string {
   );
 }
 
-export function getArmorSvg(level: 0 | 1 | 2 | 3): string {
+export function getArmorSvg(level: 0 | 1 | 2 | 3, integrityPct = 100): string {
+  const broken = level > 0 && integrityPct <= 0;
+  const damaged = level > 0 && integrityPct > 0 && integrityPct <= 45;
   const fill =
-    level === 3
-      ? '#f59e0b'
-      : level === 2
-        ? '#38bdf8'
-        : level === 1
-          ? '#94a3b8'
-          : '#475569';
+    broken
+      ? '#475569'
+      : level === 3
+        ? '#d97706'
+        : level === 2
+          ? '#0284c7'
+          : level === 1
+            ? '#64748b'
+            : '#475569';
+  const plate =
+    broken
+      ? '#334155'
+      : level === 3
+        ? '#1e293b'
+        : level === 2
+          ? '#0f172a'
+          : level === 1
+            ? '#1e293b'
+            : '#334155';
   const trim =
-    level === 3 ? '#fef08a' : level === 2 ? '#bae6fd' : level === 1 ? '#e2e8f0' : '#64748b';
-  const opacity = level === 0 ? '0.42' : '0.94';
+    broken
+      ? '#f43f5e'
+      : damaged
+        ? '#fbbf24'
+        : level === 3
+          ? '#fbbf24'
+          : level === 2
+            ? '#38bdf8'
+            : level === 1
+              ? '#cbd5e1'
+              : '#64748b';
+  const opacity = level === 0 ? '0.4' : broken ? '0.72' : '0.96';
 
   return svgWrap(
     '0 0 48 48',
-    `<path d="M14 8h6l4 5 4-5h6l5 8-4 5v18H13V21l-4-5 5-8Z" fill="${fill}" fill-opacity="${opacity}" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
-     <path d="M18 19h12v13H18z" fill="#0f172a" fill-opacity="0.35" stroke="${trim}" stroke-width="1.5"/>
-     ${level >= 2 ? `<path d="M10 13l4-3v9l-4-2v-4Zm28 0-4-3v9l4-2v-4Z" fill="${trim}"/>` : ''}
-     ${level === 3 ? `<polygon points="24,21 28,25 24,29 20,25" fill="${trim}"/>` : ''}`,
+    `<g opacity="${opacity}">
+       <path d="M15 7h5l1 5h6l1-5h5l3 6-2 4v23H14V17l-2-4 3-6Z" fill="${fill}" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+       <path d="M16 7h4v7h-4zm12 0h4v7h-4z" fill="#1e293b" stroke="${trim}" stroke-width="1"/>
+       <polygon points="18,16 30,16 32,20 31,34 17,34 16,20" fill="${plate}" stroke="${trim}" stroke-width="1.4" stroke-linejoin="round"/>
+       <path d="M18 22h12M18 26h12M18 30h12" stroke="${trim}" stroke-opacity="0.55" stroke-width="1.2"/>
+       <rect x="17" y="34" width="4" height="5" rx="0.8" fill="#0f172a" stroke="${trim}" stroke-width="1"/>
+       <rect x="22" y="34" width="4" height="5" rx="0.8" fill="#0f172a" stroke="${trim}" stroke-width="1"/>
+       <rect x="27" y="34" width="4" height="5" rx="0.8" fill="#0f172a" stroke="${trim}" stroke-width="1"/>
+       ${level >= 2 ? `<path d="M9 14l5-3v10l-5-2.5V14Zm30 0-5-3v10l5-2.5V14Z" fill="${fill}" stroke="${trim}" stroke-width="1.2"/>` : ''}
+       ${level === 3 ? `<path d="M19 10h10l1 4H18l1-4Z" fill="#0f172a" stroke="${trim}" stroke-width="1.2"/><polygon points="24,18 27,22 24,26 21,22" fill="${trim}"/>` : ''}
+       ${broken || damaged ? `<path d="M20 18l4 5-3 4 5 5m2-12-3 4" fill="none" stroke="${broken ? '#f43f5e' : '#fb923c'}" stroke-width="1.7" stroke-linecap="round"/>` : ''}
+     </g>`,
   );
 }
 
-export function getHelmetSvg(level: 0 | 1 | 2 | 3): string {
+export function getHelmetSvg(level: 0 | 1 | 2 | 3, integrityPct = 100): string {
+  const broken = level > 0 && integrityPct <= 0;
+  const damaged = level > 0 && integrityPct > 0 && integrityPct <= 45;
   const fill =
-    level === 3
-      ? '#f59e0b'
-      : level === 2
-        ? '#38bdf8'
-        : level === 1
-          ? '#94a3b8'
-          : '#475569';
+    broken
+      ? '#475569'
+      : level === 3
+        ? '#d97706'
+        : level === 2
+          ? '#0284c7'
+          : level === 1
+            ? '#64748b'
+            : '#475569';
   const visor =
-    level === 3 ? '#fef08a' : level === 2 ? '#7dd3fc' : '#cbd5e1';
-  const opacity = level === 0 ? '0.42' : '0.95';
+    broken
+      ? '#f43f5e'
+      : damaged
+        ? '#fbbf24'
+        : level === 3
+          ? '#fef08a'
+          : level === 2
+            ? '#7dd3fc'
+            : '#cbd5e1';
+  const opacity = level === 0 ? '0.4' : broken ? '0.72' : '0.96';
 
   return svgWrap(
     '0 0 48 48',
-    `<path d="M8 26c0-9.5 7-17 16-17s16 7.5 16 17v4l-5 4H13l-5-4v-4Z" fill="${fill}" fill-opacity="${opacity}" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
-     <path d="M12 24h24v6c-3 2-7 3-12 3s-9-1-12-3v-6Z" fill="#0f172a" fill-opacity="0.55" stroke="${visor}" stroke-width="1.5"/>
-     ${level >= 2 ? `<rect x="15" y="25" width="18" height="4.5" rx="1.5" fill="${visor}"/>` : ''}
-     ${level === 3 ? `<path d="M21 9h6v7h-6z" fill="${visor}"/>` : ''}`,
+    `<g opacity="${opacity}">
+       <path d="M8 25c0-9.5 7-16.5 16-16.5s16 7 16 16.5v3.5l-4.5 4.5h-23L8 28.5V25Z" fill="${fill}" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+       <path d="M21 9.5h6v5.5h-6z" fill="#0f172a" stroke="${visor}" stroke-width="1.1"/>
+       <path d="M12 24h24v5.5c-3 2.2-7 3.2-12 3.2s-9-1-12-3.2V24Z" fill="#0f172a" fill-opacity="0.72" stroke="${visor}" stroke-width="1.4"/>
+       <path d="M13 33l4 6h14l4-6" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/>
+       ${level >= 2 ? `<rect x="15" y="25" width="18" height="4" rx="1.2" fill="${visor}" fill-opacity="0.85"/><rect x="8.5" y="22" width="3.5" height="7" rx="1" fill="#1e293b" stroke="${visor}" stroke-width="1"/><rect x="36" y="22" width="3.5" height="7" rx="1" fill="#1e293b" stroke="${visor}" stroke-width="1"/>` : ''}
+       ${level === 3 ? `<path d="M14 29.5h20v4.5l-5 3H19l-5-3v-4.5Z" fill="#1e293b" stroke="${visor}" stroke-width="1.2"/>` : ''}
+       ${broken || damaged ? `<path d="M18 14l4 5-2 4 4 4m4-11-3 5" fill="none" stroke="${broken ? '#f43f5e' : '#fb923c'}" stroke-width="1.7" stroke-linecap="round"/>` : ''}
+     </g>`,
   );
 }
 
@@ -543,12 +592,14 @@ export function getLootItemSvg(def: LootItemDefinition): string {
   }
 }
 
-export function getGlooWallSvg(): string {
+export function getGlooWallSvg(accentHex = '#38bdf8'): string {
   return svgWrap(
     '0 0 48 48',
-    `<path d="M8 15c5-4 10.5-6 16-6s11 2 16 6v19c-5-3.2-10.5-4.8-16-4.8S13 30.8 8 34V15Z" fill="#0ea5e9" fill-opacity="0.88" stroke="#bae6fd" stroke-width="2" stroke-linejoin="round"/>
-     <path d="M16 10.5v20M32 10.5v20M24 9v20.2" stroke="#e0f2fe" stroke-width="1.8" stroke-linecap="round"/>
-     <path d="M12 18l5-4M27 22l7-5M15 26l4-3" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>`,
+    `<polygon points="7,34 10,16 17,10 24,6 31,10 38,16 41,34 24,30" fill="${accentHex}" fill-opacity="0.86" stroke="#ffffff" stroke-opacity="0.88" stroke-width="1.8" stroke-linejoin="round"/>
+     <polygon points="24,11 29,20 24,29 19,20" fill="#ffffff" fill-opacity="0.88"/>
+     <path d="M15 12l2 19M33 12l-2 19M10 25l7-5M38 25l-7-5" stroke="#ffffff" stroke-opacity="0.72" stroke-width="1.4" stroke-linecap="round"/>
+     <polygon points="5,35 9,24 13,34" fill="${accentHex}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.1"/>
+     <polygon points="43,35 39,24 35,34" fill="${accentHex}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.1"/>`,
   );
 }
 
@@ -640,8 +691,9 @@ export function getHudActionSvg(action: HudActionSlotId): string {
     case 'glooWall':
       return svgWrap(
         '0 0 32 32',
-        `<path d="M5 10c3.5-2.8 7.2-4 11-4s7.5 1.2 11 4v14c-3.5-2.2-7.2-3.4-11-3.4S8.5 21.8 5 24V10Z" fill="#38bdf8" fill-opacity="0.35" stroke="#bae6fd" stroke-width="2" stroke-linejoin="round"/>
-         <path d="M11 7.2v14M21 7.2v14M16 6v14.5" stroke="#e0f2fe" stroke-width="1.5" stroke-linecap="round"/>`,
+        `<polygon points="4,24 7,10 12,7 16,4 20,7 25,10 28,24 16,21" fill="#38bdf8" fill-opacity="0.38" stroke="#e0f2fe" stroke-width="1.8" stroke-linejoin="round"/>
+         <polygon points="16,8 19.5,14 16,20 12.5,14" fill="#ffffff" fill-opacity="0.9"/>
+         <path d="M10.5 8.5l1.2 13M21.5 8.5l-1.2 13" stroke="#bae6fd" stroke-width="1.3" stroke-linecap="round"/>`,
       );
     case 'inventory':
       return getBackpackSvg(2);

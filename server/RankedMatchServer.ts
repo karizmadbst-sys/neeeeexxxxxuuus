@@ -2,8 +2,10 @@ import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  RANKED_ARMOR_SPECS,
   RANKED_CONSUMABLE_EFFECTS,
   RANKED_FLIGHT_PATHS,
+  RANKED_HELMET_SPECS,
   RANKED_WEAPON_STATS,
   type AuthMessagePayload,
   type CombatHitClaimPayload,
@@ -48,6 +50,7 @@ import {
   isValidBannerId,
 } from '../src/shop/AvatarBannerCatalog.ts';
 import { isValidWeaponSkinId } from '../src/weapons/WeaponSkins.ts';
+import { normalizeLegacyGlooSkinId } from '../src/combat/GlooWallSkins.ts';
 import type { RankedStore } from './RankedStore.ts';
 
 export interface RankedMatchServerOptions {
@@ -179,7 +182,11 @@ interface MatchPlayerState {
   maxShield: number;
   activeWeaponId: string | null;
   armorTier: 0 | 1 | 2 | 3;
+  armorDurability: number;
+  armorMaxDurability: number;
   helmetTier: 0 | 1 | 2 | 3;
+  helmetDurability: number;
+  helmetMaxDurability: number;
   backpackTier: 0 | 1 | 2 | 3;
   damageReductionPct: number;
   kills: number;
@@ -447,13 +454,52 @@ function segmentIntersectsGlooWall(
   return false;
 }
 
+function getServerWeaponArmorWearMultiplier(weapon: RankedWeaponStatSpec): number {
+  const id = weapon.id;
+  if (id === 'awm' || id === 'kar98k' || id === 'm24' || id === 'svd' || id === 'vss' || id === 'dragunov') {
+    return 0.78;
+  }
+  if (weapon.pellets > 1 || id === 'm1887' || id === 'm1014' || id === 'spas12' || id === 'double_barrel') {
+    return 0.68;
+  }
+  if (id === 'm249' || id === 'm60' || id === 'dp28') {
+    return 0.58;
+  }
+  if (id === 'scar' || id === 'ak' || id === 'm4a1' || id === 'groza' || id === 'famas' || id === 'aug' || id === 'an94') {
+    return 0.52;
+  }
+  if (id === 'fists' || id === 'combat_knife' || id === 'baseball_bat') {
+    return 0.35;
+  }
+  return 0.42;
+}
+
+function recomputePlayerDefensePct(mp: MatchPlayerState): void {
+  const armorPct = mp.armorDurability > 0 ? RANKED_ARMOR_SPECS[mp.armorTier].reductionPct : 0;
+  const helmetPct = mp.helmetDurability > 0 ? RANKED_HELMET_SPECS[mp.helmetTier].reductionPct : 0;
+  mp.damageReductionPct = Math.min(55, armorPct + helmetPct);
+}
+
 function computeServerDamage(
   weapon: RankedWeaponStatSpec,
   distance: number,
   isHeadshot: boolean,
-  targetShield: number,
-  targetDamageReductionPct: number,
-): { totalDamage: number; shieldDamage: number; healthDamage: number } {
+  victim: Pick<
+    MatchPlayerState,
+    'shield' | 'armorTier' | 'armorDurability' | 'helmetTier' | 'helmetDurability'
+  >,
+): {
+  totalDamage: number;
+  shieldDamage: number;
+  healthDamage: number;
+  armorWear: number;
+  helmetWear: number;
+  hitProtectedArmor: boolean;
+  hitProtectedHelmet: boolean;
+  armorBroken: boolean;
+  helmetBroken: boolean;
+  armorMitigatedDamage: number;
+} {
   const { closeRange, mediumRange, mediumDamageRatio, longDamageRatio } = weapon;
   const maxRange = Math.max(mediumRange + 1, weapon.range);
 
@@ -474,14 +520,50 @@ function computeServerDamage(
   const base = isHeadshot
     ? Math.max(weapon.headshotDamage, Math.round(weapon.damage * weapon.criticalMultiplier))
     : weapon.damage;
-  const reductionPct = clamp(targetDamageReductionPct, 0, 60);
-  const rawDamage = base * multiplier * (1 - reductionPct / 100);
+  const preArmorDamage = base * multiplier;
+
+  const activeDur = isHeadshot ? victim.helmetDurability : victim.armorDurability;
+  const baseGearPct = isHeadshot
+    ? activeDur > 0
+      ? RANKED_HELMET_SPECS[victim.helmetTier].reductionPct
+      : 0
+    : activeDur > 0
+      ? RANKED_ARMOR_SPECS[victim.armorTier].reductionPct
+      : 0;
+
+  let effectiveGearPct = baseGearPct;
+  let armorWear = 0;
+  let helmetWear = 0;
+  let hitProtectedArmor = false;
+  let hitProtectedHelmet = false;
+  let armorBroken = false;
+  let helmetBroken = false;
+
+  if (baseGearPct > 0 && activeDur > 0) {
+    const rawWear = Math.max(1, Math.ceil(preArmorDamage * getServerWeaponArmorWearMultiplier(weapon)));
+    const appliedWear = Math.min(activeDur, rawWear);
+    const integrityFactor = rawWear > activeDur ? clamp(activeDur / rawWear, 0.2, 1) : 1;
+    effectiveGearPct = baseGearPct * integrityFactor;
+
+    if (isHeadshot) {
+      hitProtectedHelmet = true;
+      helmetWear = appliedWear;
+      helmetBroken = activeDur - appliedWear <= 0;
+    } else {
+      hitProtectedArmor = true;
+      armorWear = appliedWear;
+      armorBroken = activeDur - appliedWear <= 0;
+    }
+  }
+
+  const armorMitigatedDamage = Math.max(0, Math.round(preArmorDamage * (effectiveGearPct / 100)));
+  const rawDamage = preArmorDamage * (1 - clamp(effectiveGearPct, 0, 60) / 100);
 
   let shieldDamage = 0;
   let healthDamage = 0;
-  if (targetShield > 0) {
-    shieldDamage = Math.min(targetShield, rawDamage);
-    healthDamage = Math.max(0, rawDamage - targetShield);
+  if (victim.shield > 0) {
+    shieldDamage = Math.min(victim.shield, rawDamage);
+    healthDamage = Math.max(0, rawDamage - victim.shield);
   } else {
     healthDamage = rawDamage;
   }
@@ -492,6 +574,13 @@ function computeServerDamage(
     totalDamage: Math.max(1, roundedShield + roundedHealth),
     shieldDamage: roundedShield,
     healthDamage: roundedHealth,
+    armorWear,
+    helmetWear,
+    hitProtectedArmor,
+    hitProtectedHelmet,
+    armorBroken,
+    helmetBroken,
+    armorMitigatedDamage,
   };
 }
 
@@ -1007,12 +1096,18 @@ export class RankedMatchServer {
           spec,
           distance,
           Boolean(p.isHeadshot),
-          victim.shield,
-          victim.damageReductionPct,
+          victim,
         );
 
         victim.shield = Math.max(0, victim.shield - dmg.shieldDamage);
         victim.health = Math.max(0, victim.health - dmg.healthDamage);
+        if (dmg.helmetWear > 0) {
+          victim.helmetDurability = Math.max(0, victim.helmetDurability - dmg.helmetWear);
+        }
+        if (dmg.armorWear > 0) {
+          victim.armorDurability = Math.max(0, victim.armorDurability - dmg.armorWear);
+        }
+        recomputePlayerDefensePct(victim);
         attacker.damageDealt += dmg.totalDamage;
 
         this.broadcastToRoom(room, 'combat:damage', {
@@ -1027,6 +1122,19 @@ export class RankedMatchServer {
           distanceM: Math.round(distance),
           targetHealth: victim.health,
           targetShield: victim.shield,
+          targetArmorTier: victim.armorTier,
+          targetArmorDurability: victim.armorDurability,
+          targetArmorMaxDurability: victim.armorMaxDurability,
+          targetHelmetTier: victim.helmetTier,
+          targetHelmetDurability: victim.helmetDurability,
+          targetHelmetMaxDurability: victim.helmetMaxDurability,
+          hitProtectedArmor: dmg.hitProtectedArmor,
+          hitProtectedHelmet: dmg.hitProtectedHelmet,
+          armorBroken: dmg.armorBroken,
+          helmetBroken: dmg.helmetBroken,
+          armorMitigatedDamage: dmg.armorMitigatedDamage,
+          armorWear: dmg.armorWear,
+          helmetWear: dmg.helmetWear,
           hx: Number.isFinite(p.hx) ? p.hx : victim.x,
           hy: Number.isFinite(p.hy) ? p.hy : victim.y + (p.isHeadshot ? 1.55 : 1.05),
           hz: Number.isFinite(p.hz) ? p.hz : victim.z,
@@ -1137,7 +1245,7 @@ export class RankedMatchServer {
         const normalizedYaw = Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw));
         const safeSkinId =
           typeof p.skinId === 'string' && /^[a-z0-9-]{3,40}$/i.test(p.skinId)
-            ? p.skinId
+            ? normalizeLegacyGlooSkinId(p.skinId)
             : 'gloo-arctic-classic';
         const safeHeightScale =
           typeof p.heightScale === 'number' && Number.isFinite(p.heightScale)
@@ -1219,6 +1327,56 @@ export class RankedMatchServer {
 
         if (resolvedItemId === 'gloo_wall') {
           this.sendToSession(session, 'gloo:inventory', { glooWalls: GLOO_WALL_MAX_ACTIVE_PER_PLAYER });
+        } else if (
+          resolvedItemId === 'armor_lv1' ||
+          resolvedItemId === 'armor_lv2' ||
+          resolvedItemId === 'armor_lv3'
+        ) {
+          const tier = Number(resolvedItemId.slice(-1)) as 1 | 2 | 3;
+          const spec = RANKED_ARMOR_SPECS[tier];
+          const dur = clamp(
+            Math.round(droppedEntry?.armorDurability ?? spec.maxDurability),
+            0,
+            spec.maxDurability,
+          );
+          const shouldEquip =
+            mp.armorTier === 0 ||
+            tier > mp.armorTier ||
+            (tier === mp.armorTier &&
+              dur > mp.armorDurability &&
+              (mp.armorDurability <= 0 ||
+                (mp.armorDurability < mp.armorMaxDurability * 0.45 && dur > mp.armorDurability + 10)));
+          if (shouldEquip) {
+            mp.armorTier = tier;
+            mp.armorMaxDurability = spec.maxDurability;
+            mp.armorDurability = dur;
+            recomputePlayerDefensePct(mp);
+          }
+        } else if (
+          resolvedItemId === 'helmet_lv1' ||
+          resolvedItemId === 'helmet_lv2' ||
+          resolvedItemId === 'helmet_lv3'
+        ) {
+          const tier = Number(resolvedItemId.slice(-1)) as 1 | 2 | 3;
+          const spec = RANKED_HELMET_SPECS[tier];
+          const dur = clamp(
+            Math.round(droppedEntry?.armorDurability ?? spec.maxDurability),
+            0,
+            spec.maxDurability,
+          );
+          const shouldEquip =
+            mp.helmetTier === 0 ||
+            tier > mp.helmetTier ||
+            (tier === mp.helmetTier &&
+              dur > mp.helmetDurability &&
+              (mp.helmetDurability <= 0 ||
+                (mp.helmetDurability < mp.helmetMaxDurability * 0.45 && dur > mp.helmetDurability + 10)));
+          if (shouldEquip) {
+            mp.helmetTier = tier;
+            mp.helmetMaxDurability = spec.maxDurability;
+            mp.helmetDurability = dur;
+            recomputePlayerDefensePct(mp);
+          }
         }
 
         this.broadcastToRoom(room, 'loot:collected', {
@@ -1268,9 +1426,24 @@ export class RankedMatchServer {
         if (eff.shield > 0) {
           mp.shield = Math.min(mp.maxShield, mp.shield + eff.shield);
         }
+        if (eff.armorRepair && eff.armorRepair > 0 && mp.armorTier > 0) {
+          const maxD = mp.armorMaxDurability || RANKED_ARMOR_SPECS[mp.armorTier].maxDurability;
+          mp.armorMaxDurability = maxD;
+          mp.armorDurability = Math.min(maxD, mp.armorDurability + eff.armorRepair);
+        }
+        if (eff.helmetRepair && eff.helmetRepair > 0 && mp.helmetTier > 0) {
+          const maxH = mp.helmetMaxDurability || RANKED_HELMET_SPECS[mp.helmetTier].maxDurability;
+          mp.helmetMaxDurability = maxH;
+          mp.helmetDurability = Math.min(maxH, mp.helmetDurability + eff.helmetRepair);
+        }
+        recomputePlayerDefensePct(mp);
         this.sendToSession(session, 'player:vitals', {
           health: mp.health,
           shield: mp.shield,
+          armorDurability: mp.armorDurability,
+          armorMaxDurability: mp.armorMaxDurability,
+          helmetDurability: mp.helmetDurability,
+          helmetMaxDurability: mp.helmetMaxDurability,
         });
         break;
       }
@@ -1860,7 +2033,11 @@ export class RankedMatchServer {
         maxShield: 100,
         activeWeaponId: 'scar',
         armorTier: 0,
+        armorDurability: 0,
+        armorMaxDurability: 0,
         helmetTier: 0,
+        helmetDurability: 0,
+        helmetMaxDurability: 0,
         backpackTier: 0,
         damageReductionPct: 0,
         kills: 0,
@@ -1975,7 +2152,11 @@ export class RankedMatchServer {
       maxShield: 100,
       activeWeaponId: 'scar',
       armorTier: 0,
+      armorDurability: 0,
+      armorMaxDurability: 0,
       helmetTier: 0,
+      helmetDurability: 0,
+      helmetMaxDurability: 0,
       backpackTier: 0,
       damageReductionPct: 0,
       kills: 0,
@@ -2066,7 +2247,11 @@ export class RankedMatchServer {
         shield: p.shield,
         activeWeaponId: p.activeWeaponId,
         armorTier: p.armorTier,
+        armorDurability: p.armorDurability,
+        armorMaxDurability: p.armorMaxDurability,
         helmetTier: p.helmetTier,
+        helmetDurability: p.helmetDurability,
+        helmetMaxDurability: p.helmetMaxDurability,
         backpackTier: p.backpackTier,
         kills: p.kills,
         damageReductionPct: p.damageReductionPct,
@@ -2120,7 +2305,11 @@ export class RankedMatchServer {
         maxShield: p.maxShield,
         activeWeaponId: p.activeWeaponId,
         armorTier: p.armorTier,
+        armorDurability: p.armorDurability,
+        armorMaxDurability: p.armorMaxDurability,
         helmetTier: p.helmetTier,
+        helmetDurability: p.helmetDurability,
+        helmetMaxDurability: p.helmetMaxDurability,
         backpackTier: p.backpackTier,
         characterId: p.characterId,
         customization: p.customization,
@@ -2195,11 +2384,49 @@ export class RankedMatchServer {
       p.activeWeaponId && RANKED_WEAPON_STATS[p.activeWeaponId]
         ? p.activeWeaponId
         : null;
-    mp.armorTier = p.armorTier === 1 || p.armorTier === 2 || p.armorTier === 3 ? p.armorTier : 0;
-    mp.helmetTier = p.helmetTier === 1 || p.helmetTier === 2 || p.helmetTier === 3 ? p.helmetTier : 0;
+    const nextArmorTier = (p.armorTier === 1 || p.armorTier === 2 || p.armorTier === 3 ? p.armorTier : 0) as 0 | 1 | 2 | 3;
+    const armorSpec = RANKED_ARMOR_SPECS[nextArmorTier];
+    if (nextArmorTier === 0) {
+      mp.armorTier = 0;
+      mp.armorDurability = 0;
+      mp.armorMaxDurability = 0;
+    } else if (nextArmorTier === mp.armorTier) {
+      mp.armorMaxDurability = armorSpec.maxDurability;
+      if (typeof p.armorDurability === 'number' && Number.isFinite(p.armorDurability)) {
+        mp.armorDurability = clamp(Math.round(p.armorDurability), 0, mp.armorDurability);
+      }
+    } else {
+      mp.armorTier = nextArmorTier;
+      mp.armorMaxDurability = armorSpec.maxDurability;
+      mp.armorDurability =
+        typeof p.armorDurability === 'number' && Number.isFinite(p.armorDurability)
+          ? clamp(Math.round(p.armorDurability), 0, armorSpec.maxDurability)
+          : armorSpec.maxDurability;
+    }
+
+    const nextHelmetTier = (p.helmetTier === 1 || p.helmetTier === 2 || p.helmetTier === 3 ? p.helmetTier : 0) as 0 | 1 | 2 | 3;
+    const helmetSpec = RANKED_HELMET_SPECS[nextHelmetTier];
+    if (nextHelmetTier === 0) {
+      mp.helmetTier = 0;
+      mp.helmetDurability = 0;
+      mp.helmetMaxDurability = 0;
+    } else if (nextHelmetTier === mp.helmetTier) {
+      mp.helmetMaxDurability = helmetSpec.maxDurability;
+      if (typeof p.helmetDurability === 'number' && Number.isFinite(p.helmetDurability)) {
+        mp.helmetDurability = clamp(Math.round(p.helmetDurability), 0, mp.helmetDurability);
+      }
+    } else {
+      mp.helmetTier = nextHelmetTier;
+      mp.helmetMaxDurability = helmetSpec.maxDurability;
+      mp.helmetDurability =
+        typeof p.helmetDurability === 'number' && Number.isFinite(p.helmetDurability)
+          ? clamp(Math.round(p.helmetDurability), 0, helmetSpec.maxDurability)
+          : helmetSpec.maxDurability;
+    }
+
     mp.backpackTier =
       p.backpackTier === 1 || p.backpackTier === 2 || p.backpackTier === 3 ? p.backpackTier : 0;
-    mp.damageReductionPct = clamp(Number(p.damageReductionPct) || 0, 0, 55);
+    recomputePlayerDefensePct(mp);
   }
 
   private tickMatches(): void {

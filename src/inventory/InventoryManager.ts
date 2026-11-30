@@ -266,18 +266,62 @@ export class InventoryManager implements Subsystem, IInventorySystem {
     return this.getBagUsed() + neededSlots <= this.getBagCapacity();
   }
 
-  getTotalProtectionPct(): number {
+  getBodyArmorProtectionPct(): number {
     const armorEntry = this.armorSlot.getEntry();
+    return armorEntry && (armorEntry.durability ?? 0) > 0
+      ? armorEntry.definition.armorReductionPct ?? 0
+      : 0;
+  }
+
+  getHelmetProtectionPct(): number {
     const helmetEntry = this.helmetSlot.getEntry();
-    const armorPct =
-      armorEntry && (armorEntry.durability ?? 1) > 0
-        ? armorEntry.definition.armorReductionPct ?? 0
-        : 0;
-    const helmetPct =
-      helmetEntry && (helmetEntry.durability ?? 1) > 0
-        ? helmetEntry.definition.helmetReductionPct ?? 0
-        : 0;
-    return Math.min(55, armorPct + helmetPct);
+    return helmetEntry && (helmetEntry.durability ?? 0) > 0
+      ? helmetEntry.definition.helmetReductionPct ?? 0
+      : 0;
+  }
+
+  getArmorStatus(): {
+    tier: 0 | 1 | 2 | 3;
+    durability: number;
+    maxDurability: number;
+    reductionPct: number;
+    integrityPct: number;
+  } {
+    const armorEntry = this.armorSlot.getEntry();
+    const tier = ((armorEntry?.definition.armorLevel ?? 0) as 0 | 1 | 2 | 3);
+    const maxDur = Math.max(0, armorEntry?.maxDurability ?? armorEntry?.definition.armorMaxDurability ?? 0);
+    const dur = Math.max(0, Math.min(maxDur || Infinity, armorEntry?.durability ?? 0));
+    return {
+      tier,
+      durability: dur,
+      maxDurability: maxDur,
+      reductionPct: this.getBodyArmorProtectionPct(),
+      integrityPct: maxDur > 0 ? Math.round((dur / maxDur) * 100) : 0,
+    };
+  }
+
+  getHelmetStatus(): {
+    tier: 0 | 1 | 2 | 3;
+    durability: number;
+    maxDurability: number;
+    reductionPct: number;
+    integrityPct: number;
+  } {
+    const helmetEntry = this.helmetSlot.getEntry();
+    const tier = ((helmetEntry?.definition.helmetLevel ?? 0) as 0 | 1 | 2 | 3);
+    const maxDur = Math.max(0, helmetEntry?.maxDurability ?? helmetEntry?.definition.helmetMaxDurability ?? 0);
+    const dur = Math.max(0, Math.min(maxDur || Infinity, helmetEntry?.durability ?? 0));
+    return {
+      tier,
+      durability: dur,
+      maxDurability: maxDur,
+      reductionPct: this.getHelmetProtectionPct(),
+      integrityPct: maxDur > 0 ? Math.round((dur / maxDur) * 100) : 0,
+    };
+  }
+
+  getTotalProtectionPct(): number {
+    return Math.min(55, this.getBodyArmorProtectionPct() + this.getHelmetProtectionPct());
   }
 
   resetStarterLoadout(starterGlooWalls = GLOO_WALL_CONFIG.maxActivePerPlayer): void {
@@ -653,12 +697,24 @@ export class InventoryManager implements Subsystem, IInventorySystem {
           this.syncGearStatsAndVisuals();
           return { success: true, message: i18n.t('inv.msg.equippedItem', { item: itemName }) };
         }
-        if ((def.armorLevel ?? 0) > (currentArmor.definition.armorLevel ?? 0)) {
+        const incomingLvl = def.armorLevel ?? 0;
+        const currentLvl = currentArmor.definition.armorLevel ?? 0;
+        const currentDur = currentArmor.durability ?? 0;
+        const currentMax = currentArmor.maxDurability ?? currentArmor.definition.armorMaxDurability ?? 100;
+        const shouldAutoSwap =
+          incomingLvl > currentLvl ||
+          (incomingLvl === currentLvl &&
+            dur > currentDur &&
+            (currentDur <= 0 || (currentDur < currentMax * 0.45 && dur > currentDur + 10)));
+
+        if (shouldAutoSwap) {
           this.armorSlot.setEntry(entry);
-          if (this.hasBagSpace(1)) {
-            this.armorReserve.push(currentArmor);
-          } else {
-            this.dropEntryToWorld(currentArmor, 0.8);
+          if (currentDur > 0) {
+            if (this.hasBagSpace(1)) {
+              this.armorReserve.push(currentArmor);
+            } else {
+              this.dropEntryToWorld(currentArmor, 0.8);
+            }
           }
           this.syncGearStatsAndVisuals();
           return { success: true, message: i18n.t('inv.msg.upgradedTo', { item: itemName }) };
@@ -682,12 +738,24 @@ export class InventoryManager implements Subsystem, IInventorySystem {
           this.syncGearStatsAndVisuals();
           return { success: true, message: i18n.t('inv.msg.equippedItem', { item: itemName }) };
         }
-        if ((def.helmetLevel ?? 0) > (currentHelmet.definition.helmetLevel ?? 0)) {
+        const incomingLvl = def.helmetLevel ?? 0;
+        const currentLvl = currentHelmet.definition.helmetLevel ?? 0;
+        const currentDur = currentHelmet.durability ?? 0;
+        const currentMax = currentHelmet.maxDurability ?? currentHelmet.definition.helmetMaxDurability ?? 100;
+        const shouldAutoSwap =
+          incomingLvl > currentLvl ||
+          (incomingLvl === currentLvl &&
+            dur > currentDur &&
+            (currentDur <= 0 || (currentDur < currentMax * 0.45 && dur > currentDur + 10)));
+
+        if (shouldAutoSwap) {
           this.helmetSlot.setEntry(entry);
-          if (this.hasBagSpace(1)) {
-            this.helmetReserve.push(currentHelmet);
-          } else {
-            this.dropEntryToWorld(currentHelmet, 0.8);
+          if (currentDur > 0) {
+            if (this.hasBagSpace(1)) {
+              this.helmetReserve.push(currentHelmet);
+            } else {
+              this.dropEntryToWorld(currentHelmet, 0.8);
+            }
           }
           this.syncGearStatsAndVisuals();
           return { success: true, message: i18n.t('inv.msg.upgradedTo', { item: itemName }) };
@@ -1383,6 +1451,15 @@ export class InventoryManager implements Subsystem, IInventorySystem {
       if (!eqArmor && !eqHelmet) {
         return { success: false, message: i18n.t('inv.msg.noArmorOrHelmet') };
       }
+      const armorNeedsRepair = eqArmor
+        ? (eqArmor.durability ?? 0) < (eqArmor.maxDurability ?? 100)
+        : false;
+      const helmetNeedsRepair = eqHelmet
+        ? (eqHelmet.durability ?? 0) < (eqHelmet.maxDurability ?? 100)
+        : false;
+      if (!armorNeedsRepair && !helmetNeedsRepair) {
+        return { success: false, message: i18n.t('inv.msg.armorAlreadyFull') };
+      }
       if (eqArmor) {
         const maxD = eqArmor.maxDurability ?? 100;
         eqArmor.durability = Math.min(maxD, (eqArmor.durability ?? 0) + (def.armorMaxDurability ?? 45));
@@ -1642,26 +1719,118 @@ export class InventoryManager implements Subsystem, IInventorySystem {
     }
   }
 
-  applyCombatGearWear(damageAmount: number, isHeadshot: boolean): void {
-    if (!Number.isFinite(damageAmount) || damageAmount <= 0) return;
-    let changed = false;
+  applyCombatGearWear(
+    damageAmount: number,
+    isHeadshot: boolean,
+    exactWearAmount?: number,
+  ): { hitProtected: boolean; broken: boolean; integrityPct: number } {
+    const wear =
+      exactWearAmount !== undefined
+        ? Math.max(0, Math.round(exactWearAmount))
+        : Number.isFinite(damageAmount) && damageAmount > 0
+          ? Math.ceil(damageAmount * (isHeadshot ? 0.55 : 0.45))
+          : 0;
+    if (wear <= 0) {
+      return { hitProtected: false, broken: false, integrityPct: 0 };
+    }
+
+    let hitProtected = false;
+    let broken = false;
+    let integrityPct = 0;
+
     if (isHeadshot) {
       const eqHelmet = this.helmetSlot.getEntry();
       if (eqHelmet && (eqHelmet.durability ?? 0) > 0) {
-        eqHelmet.durability = Math.max(0, (eqHelmet.durability ?? 0) - Math.ceil(damageAmount * 0.55));
-        if (eqHelmet.durability <= 0) {
-          changed = true;
-        }
+        const nextDur = Math.max(0, (eqHelmet.durability ?? 0) - wear);
+        eqHelmet.durability = nextDur;
+        const maxD = eqHelmet.maxDurability ?? eqHelmet.definition.helmetMaxDurability ?? 100;
+        integrityPct = maxD > 0 ? Math.round((nextDur / maxD) * 100) : 0;
+        hitProtected = true;
+        broken = nextDur <= 0;
+        this.syncGearStatsAndVisuals();
       }
     } else {
       const eqArmor = this.armorSlot.getEntry();
       if (eqArmor && (eqArmor.durability ?? 0) > 0) {
-        eqArmor.durability = Math.max(0, (eqArmor.durability ?? 0) - Math.ceil(damageAmount * 0.45));
-        if (eqArmor.durability <= 0) {
+        const nextDur = Math.max(0, (eqArmor.durability ?? 0) - wear);
+        eqArmor.durability = nextDur;
+        const maxD = eqArmor.maxDurability ?? eqArmor.definition.armorMaxDurability ?? 100;
+        integrityPct = maxD > 0 ? Math.round((nextDur / maxD) * 100) : 0;
+        hitProtected = true;
+        broken = nextDur <= 0;
+        this.syncGearStatsAndVisuals();
+      }
+    }
+
+    return { hitProtected, broken, integrityPct };
+  }
+
+  applyServerGearState(state: {
+    armorTier?: number;
+    armorDurability?: number;
+    armorMaxDurability?: number;
+    helmetTier?: number;
+    helmetDurability?: number;
+    helmetMaxDurability?: number;
+  }): void {
+    let changed = false;
+
+    if (typeof state.armorDurability === 'number' && Number.isFinite(state.armorDurability)) {
+      const eqArmor = this.armorSlot.getEntry();
+      if (eqArmor) {
+        const maxD =
+          state.armorMaxDurability && state.armorMaxDurability > 0
+            ? state.armorMaxDurability
+            : eqArmor.maxDurability ?? eqArmor.definition.armorMaxDurability ?? 100;
+        const nextDur = Math.max(0, Math.min(maxD, Math.round(state.armorDurability)));
+        if (eqArmor.durability !== nextDur || eqArmor.maxDurability !== maxD) {
+          eqArmor.durability = nextDur;
+          eqArmor.maxDurability = maxD;
+          changed = true;
+        }
+      } else if (state.armorTier && state.armorTier >= 1 && state.armorTier <= 3) {
+        const def = getLootDefinition(`armor_lv${state.armorTier}`);
+        if (def) {
+          const maxD = state.armorMaxDurability ?? def.armorMaxDurability ?? 50;
+          this.armorSlot.setEntry(
+            this.createEntry(def, 1, {
+              durability: Math.max(0, Math.min(maxD, Math.round(state.armorDurability))),
+              maxDurability: maxD,
+            }),
+          );
           changed = true;
         }
       }
     }
+
+    if (typeof state.helmetDurability === 'number' && Number.isFinite(state.helmetDurability)) {
+      const eqHelmet = this.helmetSlot.getEntry();
+      if (eqHelmet) {
+        const maxH =
+          state.helmetMaxDurability && state.helmetMaxDurability > 0
+            ? state.helmetMaxDurability
+            : eqHelmet.maxDurability ?? eqHelmet.definition.helmetMaxDurability ?? 100;
+        const nextDur = Math.max(0, Math.min(maxH, Math.round(state.helmetDurability)));
+        if (eqHelmet.durability !== nextDur || eqHelmet.maxDurability !== maxH) {
+          eqHelmet.durability = nextDur;
+          eqHelmet.maxDurability = maxH;
+          changed = true;
+        }
+      } else if (state.helmetTier && state.helmetTier >= 1 && state.helmetTier <= 3) {
+        const def = getLootDefinition(`helmet_lv${state.helmetTier}`);
+        if (def) {
+          const maxH = state.helmetMaxDurability ?? def.helmetMaxDurability ?? 45;
+          this.helmetSlot.setEntry(
+            this.createEntry(def, 1, {
+              durability: Math.max(0, Math.min(maxH, Math.round(state.helmetDurability))),
+              maxDurability: maxH,
+            }),
+          );
+          changed = true;
+        }
+      }
+    }
+
     if (changed) {
       this.syncGearStatsAndVisuals();
     }
@@ -1673,15 +1842,32 @@ export class InventoryManager implements Subsystem, IInventorySystem {
 
     const armorEntry = this.armorSlot.getEntry();
     const helmetEntry = this.helmetSlot.getEntry();
-    const armorLvl = armorEntry && (armorEntry.durability ?? 1) > 0 ? armorEntry.definition.armorLevel ?? 0 : 0;
-    const helmetLvl = helmetEntry && (helmetEntry.durability ?? 1) > 0 ? helmetEntry.definition.helmetLevel ?? 0 : 0;
+    const armorLvl = armorEntry?.definition.armorLevel ?? 0;
+    const helmetLvl = helmetEntry?.definition.helmetLevel ?? 0;
     const packLvl = this.backpackSlot.getEntry()?.definition.backpackLevel ?? 0;
+
+    const armorMax = armorEntry?.maxDurability ?? armorEntry?.definition.armorMaxDurability ?? 100;
+    const helmetMax = helmetEntry?.maxDurability ?? helmetEntry?.definition.helmetMaxDurability ?? 100;
+    const armorIntegrityPct =
+      armorEntry && armorMax > 0
+        ? Math.max(0, Math.min(100, Math.round(((armorEntry.durability ?? 0) / armorMax) * 100)))
+        : 0;
+    const helmetIntegrityPct =
+      helmetEntry && helmetMax > 0
+        ? Math.max(0, Math.min(100, Math.round(((helmetEntry.durability ?? 0) / helmetMax) * 100)))
+        : 0;
 
     const armorTier = (armorLvl === 1 || armorLvl === 2 || armorLvl === 3 ? armorLvl : 0) as 0 | 1 | 2 | 3;
     const helmetTier = (helmetLvl === 1 || helmetLvl === 2 || helmetLvl === 3 ? helmetLvl : 0) as 0 | 1 | 2 | 3;
     const packTier = (packLvl === 1 || packLvl === 2 || packLvl === 3 ? packLvl : 0) as 0 | 1 | 2 | 3;
 
-    this.boundPlayer.setArenaGearVisuals(armorTier, helmetTier, packTier);
+    this.boundPlayer.setArenaGearVisuals(
+      armorTier,
+      helmetTier,
+      packTier,
+      armorIntegrityPct,
+      helmetIntegrityPct,
+    );
     this.onGearChangedCallback?.();
   }
 

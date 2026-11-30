@@ -168,6 +168,17 @@ export class AbilityManager implements Subsystem {
     return this.computedModifiers;
   }
 
+  getAbilityOnlyDamageReductionPct(): number {
+    let pct = 0;
+    if (this.passiveAbility?.modifiers.damageReductionPct) {
+      pct += this.passiveAbility.modifiers.damageReductionPct;
+    }
+    if (this.activeAbility && this.activeRemaining > 0 && this.activeAbility.modifiers.damageReductionPct) {
+      pct += this.activeAbility.modifiers.damageReductionPct;
+    }
+    return Math.min(50, Math.max(0, pct));
+  }
+
   getRuntimeSnapshot(): AbilityRuntimeSnapshot {
     const status: AbilityRuntimeSnapshot['status'] =
       this.activeRemaining > 0

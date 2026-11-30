@@ -428,6 +428,58 @@ export class TestEnvironment implements Subsystem, PlayerCollisionWorld {
     return h;
   }
 
+  sampleGroundSurface(
+    x: number,
+    z: number,
+    _yHint: number | undefined,
+    outNormal: THREE.Vector3,
+  ): number {
+    const centerY = this.getGroundHeightAt(x, z);
+    const d = 0.22;
+    const maxStepJump = 0.24;
+
+    let hpx = this.getGroundHeightAt(x + d, z);
+    let hnx = this.getGroundHeightAt(x - d, z);
+    let hpz = this.getGroundHeightAt(x, z + d);
+    let hnz = this.getGroundHeightAt(x, z - d);
+
+    const validPx = Math.abs(hpx - centerY) <= maxStepJump;
+    const validNx = Math.abs(hnx - centerY) <= maxStepJump;
+    if (!validPx && validNx) hpx = 2 * centerY - hnx;
+    else if (!validNx && validPx) hnx = 2 * centerY - hpx;
+    else if (!validPx && !validNx) {
+      hpx = centerY;
+      hnx = centerY;
+    }
+
+    const validPz = Math.abs(hpz - centerY) <= maxStepJump;
+    const validNz = Math.abs(hnz - centerY) <= maxStepJump;
+    if (!validPz && validNz) hpz = 2 * centerY - hnz;
+    else if (!validNz && validPz) hnz = 2 * centerY - hpz;
+    else if (!validPz && !validNz) {
+      hpz = centerY;
+      hnz = centerY;
+    }
+
+    outNormal.set(hnx - hpx, 2 * d, hnz - hpz).normalize();
+    const minNy = 0.8660254;
+    if (outNormal.y < minNy) {
+      const horizLen = Math.hypot(outNormal.x, outNormal.z);
+      if (horizLen > 1e-5) {
+        const horizScale = Math.sqrt(1 - minNy * minNy) / horizLen;
+        outNormal.set(outNormal.x * horizScale, minNy, outNormal.z * horizScale);
+      } else {
+        outNormal.set(0, 1, 0);
+      }
+    }
+
+    const avgNeighbor = (hpx + hnx + hpz + hnz) * 0.25;
+    const curvatureDrop = Math.min(0, avgNeighbor - centerY);
+    const slopeSink = -(1 - outNormal.y) * 0.06;
+    const seatDelta = Math.max(-0.025, curvatureDrop + slopeSink);
+    return centerY + seatDelta;
+  }
+
   resolveHorizontalCollision(position: THREE.Vector3, radius: number, _bodyHeight = 1.62): void {
     // 1. Arena perimeter boundary
     const distSq = position.x * position.x + position.z * position.z;

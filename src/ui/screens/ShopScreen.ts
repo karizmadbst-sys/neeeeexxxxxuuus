@@ -623,7 +623,7 @@ export class ShopScreen {
         : getEmoteWheelTriggerSvg();
     }
     if (item.glooSkinId) {
-      return getGlooWallSvg();
+      return getGlooWallSvg(item.accentHex);
     }
     if (item.weaponId) {
       return getWeaponSvg(item.weaponId, item.accentHex);
@@ -1148,7 +1148,7 @@ export class ShopScreen {
                    type="button"
                    data-action="preview-gloo-fx"
                    class="nexus-btn-secondary w-full py-2 px-3 rounded-md text-xs font-black tracking-wider uppercase min-h-[44px] border-sky-400/60 text-sky-200 hover:border-sky-300"
-                 >❄ ${i18n.t('shop.previewFx')}</button>
+                 >✦ ${i18n.t('shop.previewFx')}</button>
                  <button
                    type="button"
                    data-role="shop-action-btn"

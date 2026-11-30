@@ -243,33 +243,57 @@ export class HudSlotWidget {
         break;
       }
       case 'armor': {
-        this.setIcon(`armor:${state.armorTier}`, getArmorSvg(state.armorTier));
         const ratio =
           state.armorTier > 0 && state.maxArmorDurability > 0
             ? Math.max(0, Math.min(1, state.armorDurability / state.maxArmorDurability))
             : 0;
+        const pct = Math.round(ratio * 100);
+        const broken = state.armorTier > 0 && pct <= 0;
+        const dmgKey = broken ? 'brk' : pct <= 45 ? 'dmg' : 'ok';
+        this.setIcon(`armor:${state.armorTier}:${dmgKey}`, getArmorSvg(state.armorTier, pct));
         const tierColor =
-          state.armorTier === 3 ? '#f59e0b' : state.armorTier === 2 ? '#38bdf8' : '#94a3b8';
-        this.setArc(this.ringArcEl, 23, ratio, tierColor);
+          broken
+            ? '#f43f5e'
+            : pct <= 40 && state.armorTier > 0
+              ? '#f59e0b'
+              : state.armorTier === 3
+                ? '#f59e0b'
+                : state.armorTier === 2
+                  ? '#38bdf8'
+                  : '#94a3b8';
+        this.setArc(this.ringArcEl, 23, broken ? 1 : ratio, tierColor);
         this.setArc(this.ringSecondaryArcEl, 19.5, 0, '#38bdf8');
-        this.iconEl.style.opacity = state.armorTier > 0 ? '1' : '0.4';
-        this.badgeEl.textContent = state.armorTier > 0 ? `${Math.round(ratio * 100)}%` : '0';
+        this.iconEl.style.opacity = state.armorTier > 0 ? (broken ? '0.68' : '1') : '0.4';
+        this.badgeEl.textContent = state.armorTier > 0 ? (broken ? 'BRK' : `${pct}%`) : '0';
+        this.badgeEl.style.color = broken ? '#fda4af' : '#ffffff';
         this.secondaryBadgeEl.classList.toggle('hidden', state.armorTier === 0);
         this.secondaryBadgeEl.textContent = state.armorTier > 0 ? String(state.armorTier) : '';
         break;
       }
       case 'helmet': {
-        this.setIcon(`helmet:${state.helmetTier}`, getHelmetSvg(state.helmetTier));
         const ratio =
           state.helmetTier > 0 && state.maxHelmetDurability > 0
             ? Math.max(0, Math.min(1, state.helmetDurability / state.maxHelmetDurability))
             : 0;
+        const pct = Math.round(ratio * 100);
+        const broken = state.helmetTier > 0 && pct <= 0;
+        const dmgKey = broken ? 'brk' : pct <= 45 ? 'dmg' : 'ok';
+        this.setIcon(`helmet:${state.helmetTier}:${dmgKey}`, getHelmetSvg(state.helmetTier, pct));
         const tierColor =
-          state.helmetTier === 3 ? '#f59e0b' : state.helmetTier === 2 ? '#38bdf8' : '#94a3b8';
-        this.setArc(this.ringArcEl, 23, ratio, tierColor);
+          broken
+            ? '#f43f5e'
+            : pct <= 40 && state.helmetTier > 0
+              ? '#f59e0b'
+              : state.helmetTier === 3
+                ? '#f59e0b'
+                : state.helmetTier === 2
+                  ? '#38bdf8'
+                  : '#94a3b8';
+        this.setArc(this.ringArcEl, 23, broken ? 1 : ratio, tierColor);
         this.setArc(this.ringSecondaryArcEl, 19.5, 0, '#38bdf8');
-        this.iconEl.style.opacity = state.helmetTier > 0 ? '1' : '0.4';
-        this.badgeEl.textContent = state.helmetTier > 0 ? `${Math.round(ratio * 100)}%` : '0';
+        this.iconEl.style.opacity = state.helmetTier > 0 ? (broken ? '0.68' : '1') : '0.4';
+        this.badgeEl.textContent = state.helmetTier > 0 ? (broken ? 'BRK' : `${pct}%`) : '0';
+        this.badgeEl.style.color = broken ? '#fda4af' : '#ffffff';
         this.secondaryBadgeEl.classList.toggle('hidden', state.helmetTier === 0);
         this.secondaryBadgeEl.textContent = state.helmetTier > 0 ? String(state.helmetTier) : '';
         break;

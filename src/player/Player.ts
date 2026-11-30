@@ -370,8 +370,20 @@ export class Player implements Subsystem {
     armorTier: 0 | 1 | 2 | 3 | null,
     helmetTier: 0 | 1 | 2 | 3 | null,
     backpackTier: 0 | 1 | 2 | 3 | null,
+    armorIntegrityPct = 100,
+    helmetIntegrityPct = 100,
   ): void {
-    this.visuals.setArenaGearVisuals(armorTier, helmetTier, backpackTier);
+    this.visuals.setArenaGearVisuals(
+      armorTier,
+      helmetTier,
+      backpackTier,
+      armorIntegrityPct,
+      helmetIntegrityPct,
+    );
+  }
+
+  triggerArmorImpact(isHeadshot: boolean, shattered = false): void {
+    this.visuals.triggerArmorImpact(isHeadshot, shattered);
   }
 
   setPreviewYaw(yaw: number): void {

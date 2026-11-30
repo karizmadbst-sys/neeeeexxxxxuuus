@@ -30,6 +30,7 @@ import {
   type RankedVaultState,
   type RankTier,
 } from '../src/ranked/RankedTypes.ts';
+import { normalizeLegacyGlooShopId } from '../src/combat/GlooWallSkins.ts';
 import { isValidWeaponSkinId } from '../src/weapons/WeaponSkins.ts';
 import {
   DEVELOPER_CREDITS,
@@ -142,7 +143,14 @@ function sanitizeVaultState(
   const isDev = Boolean(options?.isDeveloper);
   const enforceIntegrity = Boolean(options?.enforcePurchaseIntegrity && existing && !isDev);
   const base = existing ?? createDefaultVaultState();
-  const ownedSet = new Set<string>([...DEFAULT_VAULT_OWNED_IDS, ...base.ownedIds]);
+  const ownedSet = new Set<string>(DEFAULT_VAULT_OWNED_IDS);
+  for (const existingOwned of base.ownedIds) {
+    if (typeof existingOwned === 'string' && existingOwned.trim()) {
+      const normalized =
+        normalizeLegacyGlooShopId(existingOwned) ?? existingOwned.trim().slice(0, 64);
+      ownedSet.add(normalized);
+    }
+  }
   if (isDev) {
     for (const devId of getAllDeveloperOwnedItemIds()) {
       ownedSet.add(devId);
@@ -168,7 +176,8 @@ function sanitizeVaultState(
     const requestedNewIds: string[] = [];
     for (const id of raw.ownedIds) {
       if (typeof id === 'string') {
-        const cleaned = id.trim().slice(0, 64);
+        const rawCleaned = id.trim().slice(0, 64);
+        const cleaned = normalizeLegacyGlooShopId(rawCleaned) ?? rawCleaned;
         if (cleaned && !ownedSet.has(cleaned)) {
           requestedNewIds.push(cleaned);
         }
@@ -301,10 +310,16 @@ function sanitizeVaultState(
       raw && typeof raw.equippedEmoteId === 'string' && ownedSet.has(raw.equippedEmoteId)
         ? raw.equippedEmoteId
         : base.equippedEmoteId,
-    equippedGlooSkinId:
-      raw && typeof raw.equippedGlooSkinId === 'string' && ownedSet.has(raw.equippedGlooSkinId)
-        ? raw.equippedGlooSkinId
-        : base.equippedGlooSkinId,
+    equippedGlooSkinId: (() => {
+      const candidate =
+        raw && typeof raw.equippedGlooSkinId === 'string'
+          ? normalizeLegacyGlooShopId(raw.equippedGlooSkinId) ?? raw.equippedGlooSkinId
+          : null;
+      if (candidate && ownedSet.has(candidate)) return candidate;
+      const baseNormalized =
+        normalizeLegacyGlooShopId(base.equippedGlooSkinId) ?? base.equippedGlooSkinId;
+      return ownedSet.has(baseNormalized) ? baseNormalized : 'shop-gloo-arctic-classic';
+    })(),
     equippedAvatarId:
       raw && isAvatarOwned(raw.equippedAvatarId)
         ? raw.equippedAvatarId

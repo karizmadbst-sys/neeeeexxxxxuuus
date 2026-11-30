@@ -23,6 +23,7 @@ export class LootManager implements Subsystem, ILootSystem {
   private readonly lootGrid = new Map<number, LootItem[]>();
   private readonly nearbyCandidates: LootItem[] = [];
   private readonly scratchPos = new THREE.Vector3();
+  private readonly scratchNormal = new THREE.Vector3();
   private nearestLoot: LootItem | null = null;
   private readonly losCheckerBound?: (
     ax: number,
@@ -50,6 +51,64 @@ export class LootManager implements Subsystem, ILootSystem {
           this.world.hasLootLineOfSight!(ax, ay, az, bx, by, bz)
       : undefined;
     this.setQualityPreset(compactMode ? 'low' : 'medium');
+  }
+
+  private alignItemToGroundSurface(
+    item: LootItem,
+    x: number,
+    groundY: number,
+    z: number,
+    yHint?: number,
+  ): void {
+    const normal = this.scratchNormal;
+    let sampledY = groundY;
+    if (this.world.sampleGroundSurface) {
+      sampledY = this.world.sampleGroundSurface(x, z, yHint ?? groundY, normal);
+    } else {
+      const d = 0.22;
+      const probeY = (yHint ?? groundY) + 0.45;
+      const maxJump = 0.24;
+      let hpx = this.world.getGroundHeightAt(x + d, z, probeY);
+      let hnx = this.world.getGroundHeightAt(x - d, z, probeY);
+      let hpz = this.world.getGroundHeightAt(x, z + d, probeY);
+      let hnz = this.world.getGroundHeightAt(x, z - d, probeY);
+
+      const vpx = Math.abs(hpx - groundY) <= maxJump;
+      const vnx = Math.abs(hnx - groundY) <= maxJump;
+      if (!vpx && vnx) hpx = 2 * groundY - hnx;
+      else if (!vnx && vpx) hnx = 2 * groundY - hpx;
+      else if (!vpx && !vnx) {
+        hpx = groundY;
+        hnx = groundY;
+      }
+
+      const vpz = Math.abs(hpz - groundY) <= maxJump;
+      const vnz = Math.abs(hnz - groundY) <= maxJump;
+      if (!vpz && vnz) hpz = 2 * groundY - hnz;
+      else if (!vnz && vpz) hnz = 2 * groundY - hpz;
+      else if (!vpz && !vnz) {
+        hpz = groundY;
+        hnz = groundY;
+      }
+
+      normal.set(hnx - hpx, 2 * d, hnz - hpz).normalize();
+      if (normal.y < 0.8660254) {
+        const horiz = Math.hypot(normal.x, normal.z);
+        if (horiz > 1e-5) {
+          const s = Math.sqrt(1 - 0.8660254 * 0.8660254) / horiz;
+          normal.set(normal.x * s, 0.8660254, normal.z * s);
+        } else {
+          normal.set(0, 1, 0);
+        }
+      }
+      const avgN = (hpx + hnx + hpz + hnz) * 0.25;
+      sampledY = groundY + Math.max(-0.025, Math.min(0, avgN - groundY) - (1 - normal.y) * 0.06);
+    }
+
+    const seatOffset = item.isGroundedProp
+      ? Math.max(-0.028, Math.min(0.01, sampledY - groundY))
+      : 0;
+    item.setSurfaceAlignment(normal, seatOffset);
   }
 
   setQualityPreset(quality: QualityPreset): void {
@@ -146,6 +205,7 @@ export class LootManager implements Subsystem, ILootSystem {
         req.quantity,
         req.metadata,
       );
+      this.alignItemToGroundSurface(item, sx, sy, sz, req.yHint);
       this.items.push(item);
       this.itemById.set(item.instanceId, item);
       this.insertItemToGrid(item);
@@ -191,6 +251,7 @@ export class LootManager implements Subsystem, ILootSystem {
     }
 
     const item = this.spawner.createLootItem(def, sx, sy, sz, quantity, metadata);
+    this.alignItemToGroundSurface(item, sx, sy, sz, currentY);
     this.items.push(item);
     this.itemById.set(item.instanceId, item);
     this.insertItemToGrid(item);
@@ -216,6 +277,7 @@ export class LootManager implements Subsystem, ILootSystem {
       ? y
       : this.world.getGroundHeightAt(x, z);
     const item = new LootItem(forcedId, def, x, groundY, z, quantity, metadata);
+    this.alignItemToGroundSurface(item, x, groundY, z, groundY);
     this.items.push(item);
     this.itemById.set(item.instanceId, item);
     this.insertItemToGrid(item);

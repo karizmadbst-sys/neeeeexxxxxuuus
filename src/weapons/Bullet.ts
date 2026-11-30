@@ -23,6 +23,7 @@ export interface SurfaceImpactEvent {
   distance: number;
   isHeadshot: boolean;
   hasTarget: boolean;
+  isArmorBroken?: boolean;
 }
 
 export interface RemoteHitClaim {
@@ -389,6 +390,7 @@ export class BulletSystem implements Subsystem {
     normal: THREE.Vector3,
     surface: ImpactSurfaceType,
     isCritical = false,
+    glooColors?: { primaryHex: number; accentHex: number } | null,
   ): void {
     // Build orthonormal basis around impact surface normal (zero allocations)
     this.scratchDir.copy(normal);
@@ -445,14 +447,14 @@ export class BulletSystem implements Subsystem {
         colorB = 0x7dd3fc;
         break;
       case 'gloo':
-        count = 6;
-        speedMin = 2.6;
-        speedMax = 5.4;
-        gravity = 11.0;
-        maxAge = 0.24;
-        baseScale = 0.96;
-        colorA = 0x67e8f9;
-        colorB = 0x38bdf8;
+        count = 7;
+        speedMin = 2.8;
+        speedMax = 5.8;
+        gravity = 11.2;
+        maxAge = 0.26;
+        baseScale = 0.98;
+        colorA = glooColors?.primaryHex ?? 0x67e8f9;
+        colorB = glooColors?.accentHex ?? 0x38bdf8;
         break;
       case 'dirt':
         count = 5;
@@ -463,6 +465,26 @@ export class BulletSystem implements Subsystem {
         baseScale = 1.05;
         colorA = 0xa16207;
         colorB = 0x78716c;
+        break;
+      case 'armor':
+        count = isCritical ? 9 : 7;
+        speedMin = 3.8;
+        speedMax = 7.6;
+        gravity = 11.5;
+        maxAge = 0.24;
+        baseScale = isCritical ? 1.15 : 0.92;
+        colorA = 0xfef08a;
+        colorB = isCritical ? 0xf97316 : 0xf59e0b;
+        break;
+      case 'helmet':
+        count = isCritical ? 9 : 7;
+        speedMin = 4.2;
+        speedMax = 8.4;
+        gravity = 12.0;
+        maxAge = 0.24;
+        baseScale = isCritical ? 1.18 : 0.95;
+        colorA = 0xe0f2fe;
+        colorB = isCritical ? 0xf43f5e : 0x38bdf8;
         break;
       case 'player':
         count = isCritical ? 6 : 4;
@@ -571,17 +593,57 @@ export class BulletSystem implements Subsystem {
       });
       if (hit.hit) {
         b.active = false;
+        const totalDist = b.origin.distanceTo(hit.point);
+        const isGlooHit = Boolean(hit.target?.id.startsWith('gloo:'));
+        const isLiveEnemyTarget = Boolean(hit.target && !hit.target.isAlly && !isGlooHit);
+
+        const damageResult = isLiveEnemyTarget && hit.target
+          ? DamageSystem.computeDamage({
+              weapon: b.weapon,
+              distance: totalDist,
+              isHeadshot: hit.isHeadshot,
+              attackerModifiers: b.attackerModifiers,
+              targetShield: hit.target.shield,
+              targetDamageReductionPct: hit.target.damageReductionPct,
+              targetArmorReductionPct: hit.target.armorReductionPct,
+              targetArmorDurability: hit.target.armorDurability,
+              targetHelmetReductionPct: hit.target.helmetReductionPct,
+              targetHelmetDurability: hit.target.helmetDurability,
+              targetAbilityReductionPct: hit.target.abilityDamageReductionPct,
+            })
+          : null;
+
+        const isArmorBroken = Boolean(
+          damageResult && (hit.isHeadshot ? damageResult.helmetBroken : damageResult.armorBroken),
+        );
         const surface: ImpactSurfaceType = hit.target
-          ? hit.target.id.startsWith('gloo:')
+          ? isGlooHit
             ? 'gloo'
-            : 'player'
+            : damageResult?.hitProtectedHelmet
+              ? 'helmet'
+              : damageResult?.hitProtectedArmor
+                ? 'armor'
+                : 'player'
           : (hit.surfaceType ?? 'concrete');
 
-        this.spawnSurfaceImpact(hit.point, hit.normal, surface, hit.isHeadshot);
+        const glooHooks = surface === 'gloo' ? hitDetection.getGlooWallHooks() : undefined;
+        const glooColors =
+          surface === 'gloo' && hit.target && glooHooks?.getWallImpactColors
+            ? glooHooks.getWallImpactColors(hit.target.id)
+            : null;
+        this.spawnSurfaceImpact(
+          hit.point,
+          hit.normal,
+          surface,
+          surface === 'armor' || surface === 'helmet' ? isArmorBroken : hit.isHeadshot,
+          glooColors,
+        );
+        if (surface === 'gloo' && hit.target) {
+          glooHooks?.spawnImpactAt?.(hit.target.id, hit.point, hit.normal);
+        }
         if (surface === 'glass') {
           this.spawnShatterBurst(hit.point.x, hit.point.y, hit.point.z);
         }
-        const totalDist = b.origin.distanceTo(hit.point);
         this.onSurfaceImpactCallback?.({
           surface,
           point: hit.point,
@@ -589,17 +651,20 @@ export class BulletSystem implements Subsystem {
           distance: totalDist,
           isHeadshot: hit.isHeadshot,
           hasTarget: Boolean(hit.target),
+          isArmorBroken,
         });
 
         if (hit.target && !hit.target.isAlly) {
-          const damageResult = DamageSystem.computeDamage({
-            weapon: b.weapon,
-            distance: totalDist,
-            isHeadshot: hit.isHeadshot,
-            attackerModifiers: b.attackerModifiers,
-            targetShield: hit.target.shield,
-            targetDamageReductionPct: hit.target.damageReductionPct,
-          });
+          const finalDamageResult =
+            damageResult ??
+            DamageSystem.computeDamage({
+              weapon: b.weapon,
+              distance: totalDist,
+              isHeadshot: hit.isHeadshot,
+              attackerModifiers: b.attackerModifiers,
+              targetShield: hit.target.shield,
+              targetDamageReductionPct: hit.target.damageReductionPct,
+            });
           this.scratchDir.copy(b.velocity).normalize();
           const intercepted =
             this.onRemoteHitClaimCallback?.({
@@ -618,14 +683,14 @@ export class BulletSystem implements Subsystem {
               hy: hit.point.y,
               hz: hit.point.z,
               distance: totalDist,
-              previewDamage: damageResult,
+              previewDamage: finalDamageResult,
             }) ?? false;
 
           if (!intercepted) {
-            hit.target.applyHitDamage(damageResult);
+            hit.target.applyHitDamage(finalDamageResult);
             this.onHitCallback?.({
               targetName: hit.target.name,
-              damageResult,
+              damageResult: finalDamageResult,
               distance: totalDist,
               weaponName: b.weapon.name,
               targetId: hit.target.id,

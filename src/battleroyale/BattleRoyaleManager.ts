@@ -78,9 +78,31 @@ function nextLcg(state: number): number {
   return (Math.imul(state, 1664525) + 1013904223) >>> 0;
 }
 
+export interface PlayerArmorStateQuery {
+  armorReductionPct: number;
+  armorDurability: number;
+  helmetReductionPct: number;
+  helmetDurability: number;
+  abilityDamageReductionPct: number;
+}
+
 export interface BattleRoyaleCallbacks {
   onKillFeed: (entry: KillFeedEntry) => void;
-  onPlayerDamaged: (damage: number, attackerName: string, weaponName: string, isHeadshot: boolean) => void;
+  getLocalPlayerArmorState?: () => PlayerArmorStateQuery;
+  onPlayerDamaged: (
+    damage: number,
+    attackerName: string,
+    weaponName: string,
+    isHeadshot: boolean,
+    armorFeedback?: {
+      armorWear: number;
+      helmetWear: number;
+      hitProtectedArmor: boolean;
+      hitProtectedHelmet: boolean;
+      armorBroken: boolean;
+      helmetBroken: boolean;
+    },
+  ) => void;
   onPlayerEliminated: (payload: BattleRoyaleEliminationPayload) => void;
   onPlayerKillConfirmed: (victimName: string, kills: number) => void;
   onCombatElimination?: (info: {
@@ -1317,12 +1339,18 @@ export class BattleRoyaleManager implements Subsystem {
     if (isPlayerTarget) {
       if (req.shooter.teamId === 'player-squad') return;
       if (this.localEliminated || !player.stats.isAlive) return;
+      const armorState = this.callbacks.getLocalPlayerArmorState?.();
       const dmgRes = DamageSystem.computeDamage({
         weapon: def,
         distance: dist,
         isHeadshot,
         targetShield: player.stats.shield,
         targetDamageReductionPct: player.stats.damageMitigationPct,
+        targetArmorReductionPct: armorState?.armorReductionPct,
+        targetArmorDurability: armorState?.armorDurability,
+        targetHelmetReductionPct: armorState?.helmetReductionPct,
+        targetHelmetDurability: armorState?.helmetDurability,
+        targetAbilityReductionPct: armorState?.abilityDamageReductionPct,
         pelletsHit,
       });
       const applied = player.stats.applyDamageResult(dmgRes);
@@ -1333,6 +1361,14 @@ export class BattleRoyaleManager implements Subsystem {
           req.shooter.name,
           def.name,
           isHeadshot,
+          {
+            armorWear: dmgRes.armorWear,
+            helmetWear: dmgRes.helmetWear,
+            hitProtectedArmor: dmgRes.hitProtectedArmor,
+            hitProtectedHelmet: dmgRes.hitProtectedHelmet,
+            armorBroken: dmgRes.armorBroken,
+            helmetBroken: dmgRes.helmetBroken,
+          },
         );
       }
       if (!player.stats.isAlive) {
@@ -1375,6 +1411,10 @@ export class BattleRoyaleManager implements Subsystem {
       isHeadshot,
       targetShield: targetBot.shield,
       targetDamageReductionPct: targetBot.damageReductionPct,
+      targetArmorReductionPct: targetBot.armorReductionPct,
+      targetArmorDurability: targetBot.armorDurability,
+      targetHelmetReductionPct: targetBot.helmetReductionPct,
+      targetHelmetDurability: targetBot.helmetDurability,
       pelletsHit,
     });
     req.shooter.damageDealt += dmgRes.totalDamage;
@@ -1408,12 +1448,18 @@ export class BattleRoyaleManager implements Subsystem {
     if (isPlayerTarget) {
       if (req.attacker.teamId === 'player-squad') return;
       if (this.localEliminated || !player.stats.isAlive) return;
+      const armorState = this.callbacks.getLocalPlayerArmorState?.();
       const dmgRes = DamageSystem.computeDamage({
         weapon: BOT_FISTS_DEF,
         distance: dist,
         isHeadshot: req.isHeadshot,
         targetShield: player.stats.shield,
         targetDamageReductionPct: player.stats.damageMitigationPct,
+        targetArmorReductionPct: armorState?.armorReductionPct,
+        targetArmorDurability: armorState?.armorDurability,
+        targetHelmetReductionPct: armorState?.helmetReductionPct,
+        targetHelmetDurability: armorState?.helmetDurability,
+        targetAbilityReductionPct: armorState?.abilityDamageReductionPct,
       });
       const applied = player.stats.applyDamageResult(dmgRes);
       req.attacker.damageDealt += applied.totalDamage;
@@ -1426,6 +1472,14 @@ export class BattleRoyaleManager implements Subsystem {
           req.attacker.name,
           BOT_FISTS_DEF.name,
           req.isHeadshot,
+          {
+            armorWear: dmgRes.armorWear,
+            helmetWear: dmgRes.helmetWear,
+            hitProtectedArmor: dmgRes.hitProtectedArmor,
+            hitProtectedHelmet: dmgRes.hitProtectedHelmet,
+            armorBroken: dmgRes.armorBroken,
+            helmetBroken: dmgRes.helmetBroken,
+          },
         );
       }
       if (!player.stats.isAlive) {
@@ -1467,6 +1521,10 @@ export class BattleRoyaleManager implements Subsystem {
       isHeadshot: req.isHeadshot,
       targetShield: targetBot.shield,
       targetDamageReductionPct: targetBot.damageReductionPct,
+      targetArmorReductionPct: targetBot.armorReductionPct,
+      targetArmorDurability: targetBot.armorDurability,
+      targetHelmetReductionPct: targetBot.helmetReductionPct,
+      targetHelmetDurability: targetBot.helmetDurability,
     });
     req.attacker.damageDealt += dmgRes.totalDamage;
     if (distListener <= 28) {

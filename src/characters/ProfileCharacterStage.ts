@@ -14,12 +14,14 @@ import {
   RIGHT_HAND_PALM_LOCAL,
 } from '../weapons/WeaponGripProfiles';
 import type { CharacterDefinition } from './CharacterData';
+import {
+  buildFittedShoulderPauldron,
+  buildFittedTacticalVest,
+} from './TacticalArmorBuilder';
 import { getR6IdleClip } from './R6AnimationClips';
 import { getR6CharacterPreset } from './R6CharacterCatalog';
 import { buildR6CharacterModel, type BuiltR6Character } from './R6ModelBuilder';
 import {
-  getArmorIdFromTier,
-  getArmorOption,
   normalizeR6Customization,
   type R6Customization,
 } from '../player/R6CustomizationData';
@@ -779,53 +781,40 @@ export class ProfileCharacterStage {
           : custom.armorId === 'diamond_lv2'
             ? 2
             : 1;
-      const armorSpec = getArmorOption(getArmorIdFromTier(tier));
-      const plateGeo = new THREE.BoxGeometry(0.46, 0.36, 0.048);
-      const emblemGeo = new THREE.BoxGeometry(0.13, 0.075, 0.028);
-      this.gearGeos.push(plateGeo, emblemGeo);
-
-      const plateMat = new THREE.MeshStandardMaterial({
-        color: armorSpec.metalHex,
-        roughness: 0.45,
-        metalness: 0.55,
-      });
-      const emblemMat = new THREE.MeshStandardMaterial({
-        color: tier >= 2 ? armorSpec.glowHex : armorSpec.trimHex,
-        emissive: tier >= 2 ? armorSpec.glowHex : '#000000',
-        emissiveIntensity: tier >= 2 ? 0.85 : 0,
-        roughness: 0.26,
-        metalness: 0.5,
-      });
-      this.gearMats.push(plateMat, emblemMat);
-
-      const frontPlate = new THREE.Mesh(plateGeo, plateMat);
-      frontPlate.position.set(0, 0.06, 0.185);
-      const backPlate = new THREE.Mesh(plateGeo, plateMat);
-      backPlate.position.set(0, 0.06, -0.185);
-      const emblem = new THREE.Mesh(emblemGeo, emblemMat);
-      emblem.position.set(0, 0.12, 0.214);
-      this.torsoArmorGroup.add(frontPlate, backPlate, emblem);
+      const builtVest = buildFittedTacticalVest(
+        {
+          width: 0.62,
+          height: 0.64,
+          depth: 0.33,
+          centerX: 0,
+          centerY: 0,
+          centerZ: 0,
+          shoulderSpanX: 0.31,
+        },
+        tier,
+        0,
+        true,
+        true,
+      );
+      this.torsoArmorGroup.add(builtVest.group);
 
       if (tier >= 2) {
-        const pauldronGeo = new THREE.SphereGeometry(
-          0.115,
-          10,
-          8,
+        const lp = buildFittedShoulderPauldron(
+          { width: 0.24, height: 0.30, depth: 0.24, centerX: 0, centerY: -0.04, centerZ: 0, sideSign: 1 },
+          tier,
           0,
-          Math.PI * 2,
-          0,
-          Math.PI * 0.52,
+          true,
+          true,
         );
-        this.gearGeos.push(pauldronGeo);
-        const lp = new THREE.Mesh(pauldronGeo, plateMat);
-        lp.position.set(0.032, 0.018, 0);
-        lp.rotation.z = -0.32;
-        this.leftArmArmorGroup.add(lp);
-
-        const rp = new THREE.Mesh(pauldronGeo, plateMat);
-        rp.position.set(-0.032, 0.018, 0);
-        rp.rotation.z = 0.32;
-        this.rightArmArmorGroup.add(rp);
+        const rp = buildFittedShoulderPauldron(
+          { width: 0.24, height: 0.30, depth: 0.24, centerX: 0, centerY: -0.04, centerZ: 0, sideSign: -1 },
+          tier,
+          0,
+          true,
+          true,
+        );
+        this.leftArmArmorGroup.add(lp.group);
+        this.rightArmArmorGroup.add(rp.group);
       }
     }
 

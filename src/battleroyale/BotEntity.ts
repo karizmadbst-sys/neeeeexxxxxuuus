@@ -406,7 +406,7 @@ export class BotEntity implements DamageableTarget {
   get damageReductionPct(): number {
     const armorMit = this.armorDurability > 0 ? this.armorReductionPct : 0;
     const helmMit = this.helmetDurability > 0 ? this.helmetReductionPct : 0;
-    return clamp(armorMit + helmMit * 0.7, 0, 58);
+    return clamp(Math.max(armorMit, helmMit), 0, 55);
   }
 
   getActiveWeapon(): BotWeaponSlot | null {
@@ -426,20 +426,24 @@ export class BotEntity implements DamageableTarget {
 
     if (result.isHeadshot) {
       if (this.helmetDurability > 0) {
-        this.helmetDurability = Math.max(0, this.helmetDurability - Math.ceil(result.totalDamage * 0.55));
-        if (this.helmetDurability <= 0) {
-          this.helmetLevel = 0;
+        const wear = result.helmetWear > 0 ? result.helmetWear : Math.ceil(result.totalDamage * 0.55);
+        this.helmetDurability = Math.max(0, this.helmetDurability - wear);
+        const broken = this.helmetDurability <= 0;
+        if (broken) {
           this.helmetReductionPct = 0;
-          this.syncGearVisuals();
         }
-      }
-    } else if (this.armorDurability > 0) {
-      this.armorDurability = Math.max(0, this.armorDurability - Math.ceil(result.totalDamage * 0.45));
-      if (this.armorDurability <= 0) {
-        this.armorLevel = 0;
-        this.armorReductionPct = 0;
+        this.visuals.triggerArmorImpact(true, broken);
         this.syncGearVisuals();
       }
+    } else if (this.armorDurability > 0) {
+      const wear = result.armorWear > 0 ? result.armorWear : Math.ceil(result.totalDamage * 0.45);
+      this.armorDurability = Math.max(0, this.armorDurability - wear);
+      const broken = this.armorDurability <= 0;
+      if (broken) {
+        this.armorReductionPct = 0;
+      }
+      this.visuals.triggerArmorImpact(false, broken);
+      this.syncGearVisuals();
     }
 
     // Cancel healing if hit hard
@@ -526,7 +530,21 @@ export class BotEntity implements DamageableTarget {
   }
 
   syncGearVisuals(): void {
-    this.visuals.setArenaGearVisuals(this.armorLevel, this.helmetLevel, this.backpackLevel);
+    const armorPct =
+      this.armorLevel > 0 && this.armorMaxDurability > 0
+        ? Math.max(0, Math.min(100, Math.round((this.armorDurability / this.armorMaxDurability) * 100)))
+        : 0;
+    const helmetPct =
+      this.helmetLevel > 0 && this.helmetMaxDurability > 0
+        ? Math.max(0, Math.min(100, Math.round((this.helmetDurability / this.helmetMaxDurability) * 100)))
+        : 0;
+    this.visuals.setArenaGearVisuals(
+      this.armorLevel,
+      this.helmetLevel,
+      this.backpackLevel,
+      armorPct,
+      helmetPct,
+    );
   }
 
   syncWeaponAttachment(): void {
@@ -738,7 +756,7 @@ export class BotEntity implements DamageableTarget {
     if (def.category === 'helmet' && def.helmetLevel && def.helmetMaxDurability) {
       this.helmetLevel = Math.min(3, Math.max(0, def.helmetLevel)) as 0 | 1 | 2 | 3;
       this.helmetMaxDurability = def.helmetMaxDurability;
-      this.helmetDurability = def.helmetMaxDurability;
+      this.helmetDurability = item.metadata.armorDurability ?? def.helmetMaxDurability;
       this.helmetReductionPct = def.helmetReductionPct ?? 12;
       this.syncGearVisuals();
       return true;
@@ -820,26 +838,26 @@ export class BotEntity implements DamageableTarget {
       );
     }
 
-    if (this.armorLevel >= 1) {
+    if (this.armorLevel >= 1 && this.armorDurability > 0) {
       lootManager.spawnDroppedItem(
         `armor_lv${this.armorLevel}`,
         px + 0.2,
         pz - 0.45,
         1,
-        { armorDurability: Math.max(25, Math.round(this.armorDurability)) },
+        { armorDurability: Math.max(15, Math.round(this.armorDurability)) },
         py,
         px,
         pz,
       );
     }
 
-    if (this.helmetLevel >= 1) {
+    if (this.helmetLevel >= 1 && this.helmetDurability > 0) {
       lootManager.spawnDroppedItem(
         `helmet_lv${this.helmetLevel}`,
         px - 0.35,
         pz - 0.3,
         1,
-        {},
+        { armorDurability: Math.max(15, Math.round(this.helmetDurability)) },
         py,
         px,
         pz,

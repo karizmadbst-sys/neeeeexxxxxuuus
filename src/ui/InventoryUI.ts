@@ -646,7 +646,24 @@ export class InventoryUI {
           const dur = Math.round(equipped.durability ?? 0);
           const max = Math.round(equipped.maxDurability ?? 100);
           const pct = max > 0 ? Math.round((dur / max) * 100) : 0;
-          const svg = kind === 'helmet' ? getHelmetSvg(tier) : getArmorSvg(tier);
+          const broken = dur <= 0;
+          const mitPct =
+            broken
+              ? 0
+              : kind === 'helmet'
+                ? (equipped.definition.helmetReductionPct ?? 0)
+                : (equipped.definition.armorReductionPct ?? 0);
+          const svg = kind === 'helmet' ? getHelmetSvg(tier, pct) : getArmorSvg(tier, pct);
+          const borderCls = broken
+            ? 'border-2 border-rose-500/85 bg-rose-950/35'
+            : pct <= 40
+              ? 'border-2 border-amber-400/80 bg-slate-900/90'
+              : 'border-2 border-sky-400/75 bg-slate-900/90';
+          const barColor = broken
+            ? 'bg-rose-500'
+            : pct <= 40
+              ? 'bg-amber-400'
+              : 'bg-sky-400';
           return `
             <div
               data-drag-kind="item"
@@ -654,11 +671,15 @@ export class InventoryUI {
               data-inv-action="${unequipAction}"
               role="button"
               aria-label="${equipped.definition.name}"
-              class="touch-none cursor-grab active:cursor-grabbing w-14 h-14 rounded-lg border-2 border-sky-400/75 bg-slate-900/90 relative flex items-center justify-center p-1.5"
+              class="touch-none cursor-grab active:cursor-grabbing w-14 h-14 rounded-lg ${borderCls} relative flex items-center justify-center p-1.5 overflow-hidden"
             >
-              <span class="pointer-events-none absolute top-0.5 left-1 text-[9px] font-black text-sky-300 tabular-nums">${tier}</span>
-              <div data-tile-icon class="pointer-events-none w-10 h-10 flex items-center justify-center">${svg}</div>
-              <span class="pointer-events-none absolute bottom-0.5 right-1 px-1 rounded bg-slate-950/90 text-[9px] font-black text-white tabular-nums">${pct}%</span>
+              <span class="pointer-events-none absolute top-0.5 left-1 text-[9px] font-black ${broken ? 'text-rose-300' : 'text-sky-300'} tabular-nums">L${tier}</span>
+              <span class="pointer-events-none absolute top-0.5 right-1 text-[8px] font-black ${broken ? 'text-rose-300' : 'text-emerald-300'} tabular-nums">${broken ? 'BRK' : `-${mitPct}%`}</span>
+              <div data-tile-icon class="pointer-events-none w-9 h-9 flex items-center justify-center">${svg}</div>
+              <span class="pointer-events-none absolute bottom-1 right-1 px-1 rounded bg-slate-950/90 text-[8px] font-black ${broken ? 'text-rose-300' : 'text-white'} tabular-nums">${dur}/${max}</span>
+              <div class="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-slate-950/90">
+                <div class="h-full ${barColor}" style="width: ${Math.max(0, Math.min(100, pct))}%"></div>
+              </div>
             </div>
           `;
         })()
@@ -676,7 +697,8 @@ export class InventoryUI {
         const dur = Math.round(entry.durability ?? 0);
         const max = Math.round(entry.maxDurability ?? 100);
         const pct = max > 0 ? Math.round((dur / max) * 100) : 0;
-        const svg = kind === 'helmet' ? getHelmetSvg(tier) : getArmorSvg(tier);
+        const broken = dur <= 0;
+        const svg = kind === 'helmet' ? getHelmetSvg(tier, pct) : getArmorSvg(tier, pct);
         return `
           <div
             data-drag-kind="item"
@@ -684,11 +706,14 @@ export class InventoryUI {
             data-inv-action="${equipAction}"
             role="button"
             aria-label="${entry.definition.name}"
-            class="touch-none cursor-grab active:cursor-grabbing w-12 h-12 rounded-lg border border-slate-700 bg-slate-950/80 relative flex items-center justify-center p-1"
+            class="touch-none cursor-grab active:cursor-grabbing w-12 h-12 rounded-lg border ${broken ? 'border-rose-500/75' : 'border-slate-700'} bg-slate-950/80 relative flex items-center justify-center p-1 overflow-hidden"
           >
             <span class="pointer-events-none absolute top-0.5 left-1 text-[9px] font-black text-slate-300 tabular-nums">${tier}</span>
             <div data-tile-icon class="pointer-events-none w-8 h-8 flex items-center justify-center">${svg}</div>
-            <span class="pointer-events-none absolute bottom-0.5 right-0.5 text-[8px] font-black text-slate-300 tabular-nums">${pct}%</span>
+            <span class="pointer-events-none absolute bottom-1 right-0.5 text-[8px] font-black ${broken ? 'text-rose-400' : 'text-slate-300'} tabular-nums">${broken ? 'BRK' : `${pct}%`}</span>
+            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-slate-900">
+              <div class="h-full ${broken ? 'bg-rose-500' : pct <= 40 ? 'bg-amber-400' : 'bg-sky-400'}" style="width: ${Math.max(0, Math.min(100, pct))}%"></div>
+            </div>
           </div>
         `;
       })

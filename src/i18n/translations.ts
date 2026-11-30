@@ -495,7 +495,7 @@ const EN_TRANSLATIONS = {
   'inv.msg.glooFull': 'Gloo Wall capacity full ({max}/{max}).',
   'inv.msg.glooDropped': 'Dropped 1x Gloo Wall.',
   'inv.glooWall.label': 'GLOO WALL',
-  'inv.glooWall.desc': 'Deployable cryo-ice shield barrier (500 HP)',
+  'inv.glooWall.desc': 'Deployable Energy Crystal Barrier (500 HP)',
 
   // Match End & Elimination Modals
   'result.br.victoryTitle': 'VICTORY ROYALE!',
@@ -2184,7 +2184,7 @@ const AR_TRANSLATIONS: Record<TranslationKey, string> = {
   'inv.msg.glooFull': 'سعة جدران الجلو ممتلئة ({max}/{max}).',
   'inv.msg.glooDropped': 'تم إسقاط 1× جدار جلو.',
   'inv.glooWall.label': 'جدار جلو',
-  'inv.glooWall.desc': 'درع جليدي فوري للحماية (500 نقطة متانة)',
+  'inv.glooWall.desc': 'حاجز كريستال طاقة فوري للحماية (500 نقطة متانة)',
 
   // Match End & Elimination Modals
   'result.br.victoryTitle': 'نصر ملكي!',
@@ -2787,11 +2787,11 @@ const AR_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.touch.off': 'إيقاف',
   'settings.section.glooWall': 'إعدادات جدار الجلو (GLOO WALL)',
   'settings.glooWall.placementMode': 'وضع وضع الجدار',
-  'settings.glooWall.placementHint': 'حفظ تلقائي · اختر طريقة وضع جدار الثلج أثناء القتال',
+  'settings.glooWall.placementHint': 'حفظ تلقائي · اختر طريقة وضع حاجز الكريستال أثناء القتال',
   'settings.glooWall.modeAuto': 'تلقائي (Auto)',
   'settings.glooWall.modeAutoDesc': 'يوضع الجدار فوراً أمامك في أقرب مكان صالح وآمن',
   'settings.glooWall.modeManual': 'يدوي (Manual)',
-  'settings.glooWall.modeManualDesc': 'اختر مكان واتجاه جدار الثلج بنفسك قبل تأكيد وضعه',
+  'settings.glooWall.modeManualDesc': 'اختر مكان واتجاه حاجز الكريستال بنفسك قبل تأكيد وضعه',
   'settings.section.cameraPerspective': 'منظور الكاميرا (FPS / TPS)',
   'settings.camera.perspectiveMode': 'المنظور النشط',
   'settings.camera.perspectiveHint': 'بدّل في أي وقت أثناء القتال أو من زر الكاميرا على الشاشة',
@@ -3871,7 +3871,7 @@ const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'inv.msg.glooFull': 'Capacidad de Paredes Gloo llena ({max}/{max}).',
   'inv.msg.glooDropped': 'Soltada 1× Pared Gloo.',
   'inv.glooWall.label': 'PARED GLOO',
-  'inv.glooWall.desc': 'Escudo de hielo instantáneo (500 PV)',
+  'inv.glooWall.desc': 'Barrera de Cristal de Energía desplegable (500 PV)',
 
   // Match End & Elimination Modals
   'result.br.victoryTitle': '¡VICTORIA MAGISTRAL!',

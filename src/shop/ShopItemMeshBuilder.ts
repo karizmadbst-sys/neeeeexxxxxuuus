@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getArmorIdFromTier, getArmorOption } from '../player/R6CustomizationData';
 import { buildGlooWallVisualRig, getGlooWallSkinById } from '../combat/GlooWallSkins';
 import { WEAPON_BY_ID } from '../weapons/WeaponData';
 import {
@@ -50,11 +51,11 @@ export function buildShopItemPreviewModel(item: ShopCatalogItem): BuiltShopPrevi
       includeFrostRing: true,
     });
     // Center vertically and along the curved depth so the studio camera frames the full semi-circular barrier cleanly
-    rig.root.position.set(0, -1.0, 0.36);
+    rig.root.position.set(0, -1.02, 0.36);
     root.add(rig.root);
     extraDispose = rig.dispose;
-    preferredPitch = 0.2;
-    preferredYaw = 0.36;
+    preferredPitch = 0.16;
+    preferredYaw = 0.22;
   } else if (item.weaponId) {
     const def = WEAPON_BY_ID[item.weaponId];
     if (def) {
@@ -85,7 +86,7 @@ export function buildShopItemPreviewModel(item: ShopCatalogItem): BuiltShopPrevi
       case 'armor_lv2':
       case 'armor_lv3': {
         const tier = item.lootId === 'armor_lv3' ? 3 : item.lootId === 'armor_lv2' ? 2 : 1;
-        buildArmorVestMesh(root, geos, mats, tier, item.accentHex);
+        buildArmorMesh(root, geos, mats, tier, item.accentHex);
         preferredPitch = 0.22;
         preferredYaw = 0.45;
         break;
@@ -278,71 +279,66 @@ function buildBeaconMesh(
   root.add(base, collar, core, ring1, ring2, beam);
 }
 
-function buildArmorVestMesh(
+function buildArmorMesh(
   root: THREE.Group,
   geos: THREE.BufferGeometry[],
   mats: THREE.Material[],
   tier: 1 | 2 | 3,
   accentHex: string,
 ): void {
-  const fabricHex = tier === 3 ? '#1e293b' : tier === 2 ? '#1e3a5f' : '#334155';
-  const metalHex = tier === 3 ? '#d97706' : tier === 2 ? '#0284c7' : '#64748b';
-
-  const fabricMat = makeMat(mats, { color: fabricHex, roughness: 0.72, metalness: 0.15 });
-  const plateMat = makeMat(mats, { color: metalHex, roughness: 0.3, metalness: 0.82 });
-  const darkMat = makeMat(mats, { color: '#0f172a', roughness: 0.55, metalness: 0.45 });
-  const glowMat = makeMat(mats, {
-    color: accentHex,
-    emissive: accentHex,
-    emissiveIntensity: tier >= 2 ? 0.85 : 0.25,
-    roughness: 0.25,
-    metalness: 0.4,
+  const spec = getArmorOption(getArmorIdFromTier(tier));
+  const plateMat = makeMat(mats, {
+    color: spec.metalHex,
+    roughness: 0.45,
+    metalness: 0.55,
+  });
+  const darkMat = makeMat(mats, {
+    color: '#0f172a',
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+  const emblemMat = makeMat(mats, {
+    color: tier >= 2 ? spec.glowHex : accentHex,
+    emissive: tier >= 2 ? spec.glowHex : '#000000',
+    emissiveIntensity: tier >= 2 ? 0.8 : 0,
+    roughness: 0.26,
+    metalness: 0.5,
   });
 
-  const torso = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.62, 0.72, 0.34)), fabricMat);
-  const frontPlate = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.48, 0.52, 0.08)), plateMat);
-  frontPlate.position.set(0, 0.04, 0.18);
-  const backPlate = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.48, 0.52, 0.07)), plateMat);
-  backPlate.position.set(0, 0.04, -0.18);
+  const body = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.56, 0.54, 0.26)), darkMat);
+  const frontPlate = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.52, 0.44, 0.07)), plateMat);
+  frontPlate.position.set(0, 0.02, 0.145);
+  const backPlate = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.52, 0.44, 0.07)), plateMat);
+  backPlate.position.set(0, 0.02, -0.145);
+  const emblem = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.16, 0.09, 0.04)), emblemMat);
+  emblem.position.set(0, 0.08, 0.188);
 
-  const strapGeo = makeGeo(geos, new THREE.BoxGeometry(0.13, 0.12, 0.38));
-  const leftStrap = new THREE.Mesh(strapGeo, darkMat);
-  leftStrap.position.set(-0.21, 0.38, 0);
-  const rightStrap = new THREE.Mesh(strapGeo, darkMat);
-  rightStrap.position.set(0.21, 0.38, 0);
+  const strapGeo = makeGeo(geos, new THREE.BoxGeometry(0.11, 0.12, 0.26));
+  const strapL = new THREE.Mesh(strapGeo, darkMat);
+  strapL.position.set(-0.18, 0.30, 0);
+  const strapR = new THREE.Mesh(strapGeo, darkMat);
+  strapR.position.set(0.18, 0.30, 0);
 
-  root.add(torso, frontPlate, backPlate, leftStrap, rightStrap);
-
-  // MOLLE pouches across lower front
-  const pouchGeo = makeGeo(geos, new THREE.BoxGeometry(0.12, 0.15, 0.07));
-  for (const px of [-0.14, 0, 0.14]) {
-    const pouch = new THREE.Mesh(pouchGeo, darkMat);
-    pouch.position.set(px, -0.16, 0.23);
-    root.add(pouch);
-  }
-
-  // Tier emblem
-  const emblem = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.16, 0.09, 0.04)), glowMat);
-  emblem.position.set(0, 0.16, 0.23);
-  root.add(emblem);
+  root.add(body, frontPlate, backPlate, emblem, strapL, strapR);
 
   if (tier >= 2) {
-    const collar = new THREE.Mesh(makeGeo(geos, new THREE.TorusGeometry(0.2, 0.04, 8, 16, Math.PI)), plateMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.rotation.z = Math.PI;
-    collar.position.set(0, 0.36, -0.02);
-    root.add(collar);
+    const pauldronGeo = makeGeo(
+      geos,
+      new THREE.SphereGeometry(0.145, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    );
+    const lp = new THREE.Mesh(pauldronGeo, plateMat);
+    lp.position.set(0.32, 0.22, 0);
+    lp.rotation.z = -0.32;
+    const rp = new THREE.Mesh(pauldronGeo, plateMat);
+    rp.position.set(-0.32, 0.22, 0);
+    rp.rotation.z = 0.32;
+    root.add(lp, rp);
   }
 
   if (tier === 3) {
-    const pauldronGeo = makeGeo(geos, new THREE.SphereGeometry(0.18, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55));
-    const lp = new THREE.Mesh(pauldronGeo, plateMat);
-    lp.position.set(-0.37, 0.28, 0);
-    lp.rotation.z = 0.55;
-    const rp = new THREE.Mesh(pauldronGeo, plateMat);
-    rp.position.set(0.37, 0.28, 0);
-    rp.rotation.z = -0.55;
-    root.add(lp, rp);
+    const belt = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.58, 0.08, 0.30)), emblemMat);
+    belt.position.set(0, -0.22, 0);
+    root.add(belt);
   }
 }
 
@@ -353,63 +349,70 @@ function buildHelmetMesh(
   tier: 1 | 2 | 3,
   accentHex: string,
 ): void {
-  const shellHex = tier === 3 ? '#1e293b' : tier === 2 ? '#1e3a5f' : '#475569';
-  const trimHex = tier === 3 ? '#f59e0b' : tier === 2 ? '#38bdf8' : '#94a3b8';
-
-  const shellMat = makeMat(mats, { color: shellHex, roughness: tier === 3 ? 0.32 : 0.56, metalness: tier === 3 ? 0.78 : 0.4 });
-  const trimMat = makeMat(mats, { color: trimHex, roughness: 0.3, metalness: 0.75 });
-  const darkMat = makeMat(mats, { color: '#0f172a', roughness: 0.6, metalness: 0.35 });
+  const spec = getArmorOption(getArmorIdFromTier(tier));
+  const shellMat = makeMat(mats, {
+    color: spec.metalHex,
+    roughness: tier === 3 ? 0.34 : 0.44,
+    metalness: tier === 3 ? 0.68 : 0.52,
+  });
+  const trimMat = makeMat(mats, {
+    color: spec.trimHex,
+    roughness: 0.3,
+    metalness: 0.78,
+  });
   const visorMat = makeMat(mats, {
-    color: accentHex,
-    emissive: accentHex,
-    emissiveIntensity: tier === 3 ? 0.9 : 0.45,
+    color: tier >= 2 ? spec.glowHex : accentHex,
+    emissive: tier >= 2 ? spec.glowHex : accentHex,
+    emissiveIntensity: tier >= 2 ? 0.48 : 0.12,
+    transparent: true,
+    opacity: tier >= 2 ? 0.42 : 0.28,
     roughness: 0.12,
-    metalness: 0.4,
+    metalness: 0.28,
+    side: THREE.DoubleSide,
   });
 
   const dome = new THREE.Mesh(
-    makeGeo(geos, new THREE.SphereGeometry(0.38, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62)),
+    makeGeo(geos, new THREE.SphereGeometry(0.38, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58)),
     shellMat,
   );
-  dome.position.y = -0.02;
-  const rim = new THREE.Mesh(makeGeo(geos, new THREE.CylinderGeometry(0.385, 0.4, 0.08, 18)), trimMat);
+  dome.position.y = -0.06;
+
+  const rim = new THREE.Mesh(
+    makeGeo(geos, new THREE.CylinderGeometry(0.395, 0.405, 0.08, 18)),
+    trimMat,
+  );
   rim.position.y = -0.06;
 
-  // Chin strap loop
-  const strap = new THREE.Mesh(makeGeo(geos, new THREE.TorusGeometry(0.28, 0.022, 8, 18, Math.PI)), darkMat);
-  strap.rotation.z = Math.PI;
-  strap.position.set(0, -0.08, 0.04);
+  const railGeo = makeGeo(geos, new THREE.BoxGeometry(0.045, 0.065, 0.26));
+  const railL = new THREE.Mesh(railGeo, trimMat);
+  railL.position.set(0.39, 0.02, -0.02);
+  const railR = new THREE.Mesh(railGeo, trimMat);
+  railR.position.set(-0.39, 0.02, -0.02);
 
-  root.add(dome, rim, strap);
+  root.add(dome, rim, railL, railR);
 
   if (tier >= 2) {
-    // Side ARC rails & NVG shroud
-    const railGeo = makeGeo(geos, new THREE.BoxGeometry(0.05, 0.07, 0.32));
-    const leftRail = new THREE.Mesh(railGeo, trimMat);
-    leftRail.position.set(-0.37, 0.01, 0.02);
-    const rightRail = new THREE.Mesh(railGeo, trimMat);
-    rightRail.position.set(0.37, 0.01, 0.02);
-    const shroud = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.14, 0.12, 0.07)), trimMat);
-    shroud.position.set(0, 0.16, 0.36);
-    root.add(leftRail, rightRail, shroud);
+    const shroud = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.14, 0.09, 0.045)), trimMat);
+    shroud.position.set(0, 0.08, 0.37);
+    shroud.rotation.x = -0.22;
+
+    const visor = new THREE.Mesh(
+      makeGeo(geos, new THREE.CylinderGeometry(0.405, 0.405, 0.14, 18, 1, true, -0.82, 1.64)),
+      visorMat,
+    );
+    visor.position.y = -0.10;
+    root.add(shroud, visor);
   }
 
   if (tier === 3) {
-    const visor = new THREE.Mesh(
-      makeGeo(geos, new THREE.CylinderGeometry(0.39, 0.37, 0.16, 18, 1, true, -0.85, 1.7)),
-      visorMat,
-    );
-    visor.position.set(0, -0.06, 0.03);
-    const mandible = new THREE.Mesh(
-      makeGeo(geos, new THREE.CylinderGeometry(0.36, 0.31, 0.14, 16, 1, true, -0.75, 1.5)),
-      shellMat,
-    );
-    mandible.position.set(0, -0.2, 0.05);
-    root.add(visor, mandible);
-  } else {
-    const goggles = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.36, 0.11, 0.1)), visorMat);
-    goggles.position.set(0, 0.02, 0.34);
-    root.add(goggles);
+    const crest = new THREE.Mesh(makeGeo(geos, new THREE.BoxGeometry(0.11, 0.05, 0.52)), trimMat);
+    crest.position.set(0, 0.32, -0.02);
+    const earGeo = makeGeo(geos, new THREE.BoxGeometry(0.05, 0.12, 0.22));
+    const earL = new THREE.Mesh(earGeo, shellMat);
+    earL.position.set(0.40, -0.10, -0.04);
+    const earR = new THREE.Mesh(earGeo, shellMat);
+    earR.position.set(-0.40, -0.10, -0.04);
+    root.add(crest, earL, earR);
   }
 }
 

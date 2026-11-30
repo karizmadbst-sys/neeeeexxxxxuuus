@@ -1,4 +1,7 @@
-import { DEFAULT_GLOO_SKIN_ID } from '../combat/GlooWallSkins';
+import {
+  DEFAULT_GLOO_SKIN_ID,
+  normalizeLegacyGlooShopId,
+} from '../combat/GlooWallSkins';
 import {
   DEFAULT_EMOTE_WHEEL_IDS,
   EMOTE_WHEEL_SLOT_COUNT,
@@ -252,7 +255,9 @@ export class ShopManager implements IShopService, Subsystem {
   }
 
   getEquippedGlooSkinId(): string {
-    const item = this.catalogById.get(this.state.equippedGlooSkinId);
+    const resolvedShopId =
+      normalizeLegacyGlooShopId(this.state.equippedGlooSkinId) ?? this.state.equippedGlooSkinId;
+    const item = this.catalogById.get(resolvedShopId);
     return item?.glooSkinId ?? DEFAULT_GLOO_SKIN_ID;
   }
 
@@ -327,9 +332,10 @@ export class ShopManager implements IShopService, Subsystem {
       if (def.defaultOwned) mergedOwned.add(def.id);
     }
     if (Array.isArray(serverVault.ownedIds)) {
-      for (const id of serverVault.ownedIds) {
+      for (const rawId of serverVault.ownedIds) {
+        if (typeof rawId !== 'string') continue;
+        const id = normalizeLegacyGlooShopId(rawId) ?? rawId;
         if (
-          typeof id === 'string' &&
           (this.catalogById.has(id) || isGlbItemId(id)) &&
           !mergedOwned.has(id)
         ) {
@@ -360,8 +366,12 @@ export class ShopManager implements IShopService, Subsystem {
           this.state.equippedBannerId = bn.id;
         }
       }
-      if (typeof serverVault.equippedGlooSkinId === 'string' && mergedOwned.has(serverVault.equippedGlooSkinId)) {
-        this.state.equippedGlooSkinId = serverVault.equippedGlooSkinId;
+      if (typeof serverVault.equippedGlooSkinId === 'string') {
+        const resolvedGloo =
+          normalizeLegacyGlooShopId(serverVault.equippedGlooSkinId) ?? serverVault.equippedGlooSkinId;
+        if (mergedOwned.has(resolvedGloo)) {
+          this.state.equippedGlooSkinId = resolvedGloo;
+        }
       }
       if (typeof serverVault.equippedGliderId === 'string' && mergedOwned.has(serverVault.equippedGliderId)) {
         this.state.equippedGliderId = serverVault.equippedGliderId;
@@ -425,8 +435,10 @@ export class ShopManager implements IShopService, Subsystem {
     const defaultOwned = NEXUS_SHOP_CATALOG.filter((i) => i.defaultOwned).map((i) => i.id);
     const ownedSet = new Set<string>(defaultOwned);
     if (Array.isArray(cloudVault.ownedIds)) {
-      for (const id of cloudVault.ownedIds) {
-        if (typeof id === 'string' && (this.catalogById.has(id) || isGlbItemId(id))) {
+      for (const rawId of cloudVault.ownedIds) {
+        if (typeof rawId !== 'string') continue;
+        const id = normalizeLegacyGlooShopId(rawId) ?? rawId;
+        if (this.catalogById.has(id) || isGlbItemId(id)) {
           ownedSet.add(id);
         }
       }
@@ -505,10 +517,12 @@ export class ShopManager implements IShopService, Subsystem {
         typeof cloudVault.equippedEmoteId === 'string' && ownedSet.has(cloudVault.equippedEmoteId)
           ? cloudVault.equippedEmoteId
           : DEFAULT_EMOTE_ID,
-      equippedGlooSkinId:
-        typeof cloudVault.equippedGlooSkinId === 'string' && ownedSet.has(cloudVault.equippedGlooSkinId)
-          ? cloudVault.equippedGlooSkinId
-          : DEFAULT_GLOO_WALL_SHOP_ID,
+      equippedGlooSkinId: (() => {
+        if (typeof cloudVault.equippedGlooSkinId !== 'string') return DEFAULT_GLOO_WALL_SHOP_ID;
+        const resolved =
+          normalizeLegacyGlooShopId(cloudVault.equippedGlooSkinId) ?? cloudVault.equippedGlooSkinId;
+        return ownedSet.has(resolved) ? resolved : DEFAULT_GLOO_WALL_SHOP_ID;
+      })(),
       equippedAvatarId,
       equippedBannerId,
       equippedWeaponSkins,
@@ -921,8 +935,10 @@ export class ShopManager implements IShopService, Subsystem {
         const parsed = JSON.parse(raw) as Partial<PersistedShopState>;
         const ownedSet = new Set<string>(defaultOwned);
         if (Array.isArray(parsed.ownedIds)) {
-          for (const id of parsed.ownedIds) {
-            if (typeof id === 'string' && (this.catalogById.has(id) || isGlbItemId(id))) {
+          for (const rawId of parsed.ownedIds) {
+            if (typeof rawId !== 'string') continue;
+            const id = normalizeLegacyGlooShopId(rawId) ?? rawId;
+            if (this.catalogById.has(id) || isGlbItemId(id)) {
               ownedSet.add(id);
             }
           }
@@ -1004,10 +1020,12 @@ export class ShopManager implements IShopService, Subsystem {
             typeof parsed.equippedEmoteId === 'string' && ownedSet.has(parsed.equippedEmoteId)
               ? parsed.equippedEmoteId
               : DEFAULT_EMOTE_ID,
-          equippedGlooSkinId:
-            typeof parsed.equippedGlooSkinId === 'string' && ownedSet.has(parsed.equippedGlooSkinId)
-              ? parsed.equippedGlooSkinId
-              : DEFAULT_GLOO_WALL_SHOP_ID,
+          equippedGlooSkinId: (() => {
+            if (typeof parsed.equippedGlooSkinId !== 'string') return DEFAULT_GLOO_WALL_SHOP_ID;
+            const resolved =
+              normalizeLegacyGlooShopId(parsed.equippedGlooSkinId) ?? parsed.equippedGlooSkinId;
+            return ownedSet.has(resolved) ? resolved : DEFAULT_GLOO_WALL_SHOP_ID;
+          })(),
           equippedAvatarId,
           equippedBannerId,
           equippedWeaponSkins,

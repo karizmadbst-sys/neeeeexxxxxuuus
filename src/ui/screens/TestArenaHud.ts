@@ -2980,25 +2980,47 @@ export class TestArenaHud {
       this.updateSlotTileHighlights();
 
       // Update bottom helmet & armor indicators
-      this.bottomHelmetIconEl.innerHTML = getHelmetSvg(helmetTier);
+      const helmetPct =
+        helmetTier > 0 && helmetMax > 0 ? Math.max(0, Math.round((helmetDur / helmetMax) * 100)) : 0;
+      const helmetBroken = helmetTier > 0 && helmetDur <= 0;
+      this.bottomHelmetIconEl.innerHTML = getHelmetSvg(helmetTier, helmetPct);
       this.bottomHelmetTextEl.textContent =
-        helmetTier > 0 ? i18n.t('hud.levelShort', { level: helmetTier }) : '0';
+        helmetTier > 0
+          ? helmetBroken
+            ? `${i18n.t('hud.levelShort', { level: helmetTier })}·0%`
+            : `${i18n.t('hud.levelShort', { level: helmetTier })}·${helmetPct}%`
+          : '0';
       this.bottomHelmetTextEl.className =
-        helmetTier >= 3
-          ? 'text-[9px] font-black tabular-nums text-amber-300'
-          : helmetTier >= 1
-            ? 'text-[9px] font-black tabular-nums text-sky-300'
-            : 'text-[9px] font-black tabular-nums text-slate-400';
+        helmetBroken
+          ? 'text-[9px] font-black tabular-nums text-rose-400'
+          : helmetTier > 0 && helmetPct <= 45
+            ? 'text-[9px] font-black tabular-nums text-amber-300'
+            : helmetTier >= 3
+              ? 'text-[9px] font-black tabular-nums text-amber-300'
+              : helmetTier >= 1
+                ? 'text-[9px] font-black tabular-nums text-sky-300'
+                : 'text-[9px] font-black tabular-nums text-slate-400';
 
-      this.bottomArmorIconEl.innerHTML = getArmorSvg(armorTier);
+      const armorPct =
+        armorTier > 0 && armorMax > 0 ? Math.max(0, Math.round((armorDur / armorMax) * 100)) : 0;
+      const armorBroken = armorTier > 0 && armorDur <= 0;
+      this.bottomArmorIconEl.innerHTML = getArmorSvg(armorTier, armorPct);
       this.bottomArmorTextEl.textContent =
-        armorTier > 0 ? i18n.t('hud.levelShort', { level: armorTier }) : '0';
+        armorTier > 0
+          ? armorBroken
+            ? `${i18n.t('hud.levelShort', { level: armorTier })}·0%`
+            : `${i18n.t('hud.levelShort', { level: armorTier })}·${armorPct}%`
+          : '0';
       this.bottomArmorTextEl.className =
-        armorTier >= 3
-          ? 'text-[9px] font-black tabular-nums text-amber-300'
-          : armorTier >= 1
-            ? 'text-[9px] font-black tabular-nums text-sky-300'
-            : 'text-[9px] font-black tabular-nums text-slate-400';
+        armorBroken
+          ? 'text-[9px] font-black tabular-nums text-rose-400'
+          : armorTier > 0 && armorPct <= 45
+            ? 'text-[9px] font-black tabular-nums text-amber-300'
+            : armorTier >= 3
+              ? 'text-[9px] font-black tabular-nums text-amber-300'
+              : armorTier >= 1
+                ? 'text-[9px] font-black tabular-nums text-sky-300'
+                : 'text-[9px] font-black tabular-nums text-slate-400';
 
       // Update bottom tactical medkit, special & bag tiles
       const medDef: LootItemDefinition = invSnap.healingSlot?.definition ??

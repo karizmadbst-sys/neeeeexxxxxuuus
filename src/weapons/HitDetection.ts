@@ -12,6 +12,11 @@ export interface DamageableTarget {
   readonly shield: number;
   readonly health: number;
   readonly damageReductionPct: number;
+  readonly armorReductionPct?: number;
+  readonly armorDurability?: number;
+  readonly helmetReductionPct?: number;
+  readonly helmetDurability?: number;
+  readonly abilityDamageReductionPct?: number;
   readonly isAlly?: boolean;
   applyHitDamage(result: DamageCalculationResult): void;
 }
@@ -62,6 +67,8 @@ export interface GlooWallRaycasterHooks {
     by: number,
     bz: number,
   ) => boolean;
+  getWallImpactColors?: (targetId: string) => { primaryHex: number; accentHex: number } | null;
+  spawnImpactAt?: (targetId: string, point: THREE.Vector3, normal: THREE.Vector3) => void;
 }
 
 interface EnvMeshEntry {
@@ -127,6 +134,10 @@ export class HitDetection {
 
   setGlooWallHooks(hooks?: GlooWallRaycasterHooks): void {
     this.glooWallHooks = hooks;
+  }
+
+  getGlooWallHooks(): GlooWallRaycasterHooks | undefined {
+    return this.glooWallHooks;
   }
 
   setEnvironmentMeshes(meshes: readonly THREE.Object3D[]): void {

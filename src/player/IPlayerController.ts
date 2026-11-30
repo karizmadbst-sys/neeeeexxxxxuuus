@@ -48,6 +48,12 @@ export interface ZiplineRidePlan {
 
 export interface PlayerCollisionWorld {
   getGroundHeightAt(x: number, z: number, currentY?: number): number;
+  sampleGroundSurface?(
+    x: number,
+    z: number,
+    yHint: number | undefined,
+    outNormal: THREE.Vector3,
+  ): number;
   getCeilingHeightAt?(x: number, z: number, currentY: number): number;
   getWaterSurfaceYAt?(x: number, z: number): number | null;
   getSafeCameraDistance?(

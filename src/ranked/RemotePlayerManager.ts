@@ -17,6 +17,8 @@ import { Weapon } from '../weapons/Weapon';
 import { WEAPON_BY_ID } from '../weapons/WeaponData';
 import {
   getRankTierSpec,
+  RANKED_ARMOR_SPECS,
+  RANKED_HELMET_SPECS,
   type RemotePlayerDeltaSnapshot,
   type RemotePlayerSnapshot,
 } from './RankedTypes';
@@ -84,6 +86,15 @@ class RemotePlayerEntity implements DamageableTarget {
   shield = 50;
   maxShield = 100;
   damageReductionPct = 0;
+  armorTier: 0 | 1 | 2 | 3 = 0;
+  armorDurability = 0;
+  armorMaxDurability = 0;
+  armorReductionPct = 0;
+  helmetTier: 0 | 1 | 2 | 3 = 0;
+  helmetDurability = 0;
+  helmetMaxDurability = 0;
+  helmetReductionPct = 0;
+  backpackTier: 0 | 1 | 2 | 3 = 0;
   isAlive = true;
 
   targetPos = new THREE.Vector3();
@@ -237,7 +248,36 @@ class RemotePlayerEntity implements DamageableTarget {
     this.stateSnap.animationState = s.animationState;
     this.stateSnap.weaponId = s.activeWeaponId;
 
-    this.visuals.setArenaGearVisuals(s.armorTier, s.helmetTier, s.backpackTier);
+    this.armorTier = s.armorTier;
+    const armorSpec = RANKED_ARMOR_SPECS[s.armorTier];
+    this.armorMaxDurability = s.armorMaxDurability ?? armorSpec.maxDurability;
+    this.armorDurability =
+      s.armorDurability !== undefined ? Math.max(0, s.armorDurability) : armorSpec.maxDurability;
+    this.armorReductionPct = this.armorDurability > 0 ? armorSpec.reductionPct : 0;
+
+    this.helmetTier = s.helmetTier;
+    const helmetSpec = RANKED_HELMET_SPECS[s.helmetTier];
+    this.helmetMaxDurability = s.helmetMaxDurability ?? helmetSpec.maxDurability;
+    this.helmetDurability =
+      s.helmetDurability !== undefined ? Math.max(0, s.helmetDurability) : helmetSpec.maxDurability;
+    this.helmetReductionPct = this.helmetDurability > 0 ? helmetSpec.reductionPct : 0;
+
+    this.backpackTier = s.backpackTier;
+    const armorPct =
+      this.armorTier > 0 && this.armorMaxDurability > 0
+        ? Math.round((this.armorDurability / this.armorMaxDurability) * 100)
+        : 0;
+    const helmetPct =
+      this.helmetTier > 0 && this.helmetMaxDurability > 0
+        ? Math.round((this.helmetDurability / this.helmetMaxDurability) * 100)
+        : 0;
+    this.visuals.setArenaGearVisuals(
+      this.armorTier,
+      this.helmetTier,
+      this.backpackTier,
+      armorPct,
+      helmetPct,
+    );
 
     if ('weaponSkins' in s && s.weaponSkins && typeof s.weaponSkins === 'object') {
       this.weaponSkins = { ...s.weaponSkins };
@@ -685,11 +725,77 @@ export class RemotePlayerManager implements Subsystem {
     this.players.delete(playerId);
   }
 
-  applyDamageUpdate(targetId: string, newHealth: number, newShield: number): void {
+  applyDamageUpdate(
+    targetId: string,
+    newHealth: number,
+    newShield: number,
+    armorSync?: {
+      armorTier?: 0 | 1 | 2 | 3;
+      armorDurability?: number;
+      armorMaxDurability?: number;
+      helmetTier?: 0 | 1 | 2 | 3;
+      helmetDurability?: number;
+      helmetMaxDurability?: number;
+      isHeadshot?: boolean;
+      hitProtectedArmor?: boolean;
+      hitProtectedHelmet?: boolean;
+      armorBroken?: boolean;
+      helmetBroken?: boolean;
+    },
+  ): void {
     const entity = this.players.get(targetId);
     if (!entity) return;
     entity.health = newHealth;
     entity.shield = newShield;
+
+    if (armorSync) {
+      if (armorSync.armorTier !== undefined) {
+        entity.armorTier = armorSync.armorTier;
+      }
+      if (armorSync.armorMaxDurability !== undefined) {
+        entity.armorMaxDurability = armorSync.armorMaxDurability;
+      }
+      if (armorSync.armorDurability !== undefined) {
+        entity.armorDurability = Math.max(0, armorSync.armorDurability);
+      }
+      entity.armorReductionPct =
+        entity.armorDurability > 0 ? RANKED_ARMOR_SPECS[entity.armorTier].reductionPct : 0;
+
+      if (armorSync.helmetTier !== undefined) {
+        entity.helmetTier = armorSync.helmetTier;
+      }
+      if (armorSync.helmetMaxDurability !== undefined) {
+        entity.helmetMaxDurability = armorSync.helmetMaxDurability;
+      }
+      if (armorSync.helmetDurability !== undefined) {
+        entity.helmetDurability = Math.max(0, armorSync.helmetDurability);
+      }
+      entity.helmetReductionPct =
+        entity.helmetDurability > 0 ? RANKED_HELMET_SPECS[entity.helmetTier].reductionPct : 0;
+
+      const armorPct =
+        entity.armorTier > 0 && entity.armorMaxDurability > 0
+          ? Math.round((entity.armorDurability / entity.armorMaxDurability) * 100)
+          : 0;
+      const helmetPct =
+        entity.helmetTier > 0 && entity.helmetMaxDurability > 0
+          ? Math.round((entity.helmetDurability / entity.helmetMaxDurability) * 100)
+          : 0;
+
+      entity.visuals.setArenaGearVisuals(
+        entity.armorTier,
+        entity.helmetTier,
+        entity.backpackTier,
+        armorPct,
+        helmetPct,
+      );
+
+      if (armorSync.hitProtectedHelmet) {
+        entity.visuals.triggerArmorImpact(true, Boolean(armorSync.helmetBroken));
+      } else if (armorSync.hitProtectedArmor) {
+        entity.visuals.triggerArmorImpact(false, Boolean(armorSync.armorBroken));
+      }
+    }
   }
 
   markEliminated(victimId: string): void {

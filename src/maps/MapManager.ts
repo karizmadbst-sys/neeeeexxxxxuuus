@@ -453,6 +453,16 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
           : isCompact
             ? 175
             : 260;
+    const maxDetailDist =
+      this.qualityPreset === 'low'
+        ? 0
+        : this.qualityPreset === 'medium'
+          ? isCompact
+            ? 68
+            : 105
+          : isCompact
+            ? 92
+            : 145;
     const maxShadowDist =
       this.qualityPreset === 'high' ? (isCompact ? 62 : 88) : isCompact ? 40 : 58;
     const allowShadows = this.shadowsEnabled && this.qualityPreset !== 'low';
@@ -474,7 +484,12 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
       const dx = entry.centerX - focusX;
       const dz = entry.centerZ - focusZ;
       const distSq = dx * dx + dz * dz;
-      const maxRange = (entry.isDecorative ? maxDecoDist : maxStructDist) + entry.radius;
+      const maxBaseDist = entry.isDetailOnly
+        ? maxDetailDist
+        : entry.isDecorative
+          ? maxDecoDist
+          : maxStructDist;
+      const maxRange = maxBaseDist + entry.radius;
 
       if (distSq > maxRange * maxRange) {
         if (entry.mesh.visible) {
@@ -879,6 +894,67 @@ export class MapManager implements Subsystem, PlayerCollisionWorld {
     }
 
     return h;
+  }
+
+  sampleGroundSurface(
+    x: number,
+    z: number,
+    yHint: number | undefined,
+    outNormal: THREE.Vector3,
+  ): number {
+    if (!this.activeMap) {
+      outNormal.set(0, 1, 0);
+      return 0;
+    }
+
+    const queryY = yHint !== undefined ? yHint + 0.65 : undefined;
+    const centerY = this.getGroundHeightAt(x, z, queryY);
+    const d = 0.22;
+    const probeY = centerY + 0.42;
+    const maxStepJump = 0.24;
+
+    let hpx = this.getGroundHeightAt(x + d, z, probeY);
+    let hnx = this.getGroundHeightAt(x - d, z, probeY);
+    let hpz = this.getGroundHeightAt(x, z + d, probeY);
+    let hnz = this.getGroundHeightAt(x, z - d, probeY);
+
+    const validPx = Math.abs(hpx - centerY) <= maxStepJump;
+    const validNx = Math.abs(hnx - centerY) <= maxStepJump;
+    if (!validPx && validNx) hpx = 2 * centerY - hnx;
+    else if (!validNx && validPx) hnx = 2 * centerY - hpx;
+    else if (!validPx && !validNx) {
+      hpx = centerY;
+      hnx = centerY;
+    }
+
+    const validPz = Math.abs(hpz - centerY) <= maxStepJump;
+    const validNz = Math.abs(hnz - centerY) <= maxStepJump;
+    if (!validPz && validNz) hpz = 2 * centerY - hnz;
+    else if (!validNz && validPz) hnz = 2 * centerY - hpz;
+    else if (!validPz && !validNz) {
+      hpz = centerY;
+      hnz = centerY;
+    }
+
+    outNormal.set(hnx - hpx, 2 * d, hnz - hpz).normalize();
+    // Clamp extreme slope tilt to 30 degrees for realistic grounded stability
+    const minNy = 0.8660254;
+    if (outNormal.y < minNy) {
+      const horizLen = Math.hypot(outNormal.x, outNormal.z);
+      if (horizLen > 1e-5) {
+        const horizScale = Math.sqrt(1 - minNy * minNy) / horizLen;
+        outNormal.set(outNormal.x * horizScale, minNy, outNormal.z * horizScale);
+      } else {
+        outNormal.set(0, 1, 0);
+      }
+    }
+
+    // Slight seating compensation on curved/sloped terrain so edges never hover
+    const avgNeighbor = (hpx + hnx + hpz + hnz) * 0.25;
+    const curvatureDrop = Math.min(0, avgNeighbor - centerY);
+    const slopeSink = -(1 - outNormal.y) * 0.06;
+    const seatDelta = Math.max(-0.025, curvatureDrop + slopeSink);
+    return centerY + seatDelta;
   }
 
   getWaterSurfaceYAt(x: number, z: number): number | null {

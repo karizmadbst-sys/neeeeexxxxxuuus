@@ -422,9 +422,32 @@ export class Game implements Subsystem {
       this.isCompactDevice,
       {
         onKillFeed: (entry) => this.uiManager.pushRankedKillFeed(entry),
-        onPlayerDamaged: (dmg, attackerName, weaponName, isHeadshot) => {
+        getLocalPlayerArmorState: () => {
+          const armor = this.inventoryManager.getArmorStatus();
+          const helmet = this.inventoryManager.getHelmetStatus();
+          return {
+            armorReductionPct: armor.reductionPct,
+            armorDurability: armor.durability,
+            helmetReductionPct: helmet.reductionPct,
+            helmetDurability: helmet.durability,
+            abilityDamageReductionPct: this.characterManager.abilityManager.getAbilityOnlyDamageReductionPct(),
+          };
+        },
+        onPlayerDamaged: (dmg, attackerName, weaponName, isHeadshot, armorFeedback) => {
           this.inventoryManager.interruptHealing(i18n.t('inv.msg.healingInterruptedDmg'));
-          this.inventoryManager.applyCombatGearWear(dmg, isHeadshot);
+          const exactWear = isHeadshot
+            ? armorFeedback?.helmetWear
+            : armorFeedback?.armorWear;
+          const wearOutcome = this.inventoryManager.applyCombatGearWear(dmg, isHeadshot, exactWear);
+          if (wearOutcome.hitProtected) {
+            this.player.triggerArmorImpact(isHeadshot, wearOutcome.broken);
+            this.audioManager.playArmorImpact(isHeadshot, wearOutcome.broken);
+            if (wearOutcome.broken) {
+              this.uiManager.showArenaToast(
+                isHeadshot ? 'HELMET SHATTERED!' : 'BODY ARMOR BROKEN!',
+              );
+            }
+          }
           this.audioManager.playHitmarker(isHeadshot);
           const localizedWeapon = i18n.translateWeaponName(weaponName);
           this.uiManager.showArenaToast(
@@ -1539,6 +1562,9 @@ export class Game implements Subsystem {
         this.glooWallManager.raycastSegment(origin, dir, near, far, outPoint, outNormal),
       hasLineOfSight: (ax, ay, az, bx, by, bz) =>
         this.glooWallManager.hasLineOfSight(ax, ay, az, bx, by, bz),
+      getWallImpactColors: (targetId) => this.glooWallManager.getWallImpactColors(targetId),
+      spawnImpactAt: (targetId, point, normal) =>
+        this.glooWallManager.spawnImpactAt(targetId, point, normal),
     });
     this.mapManager.setDynamicCollisionResolver((pos, radius, height) =>
       this.glooWallManager.resolveHorizontalCollision(pos, radius, height),
@@ -6386,6 +6412,16 @@ export class Game implements Subsystem {
           distanceM: number;
           targetHealth: number;
           targetShield: number;
+          targetArmorTier?: 0 | 1 | 2 | 3;
+          targetArmorDurability?: number;
+          targetArmorMaxDurability?: number;
+          targetHelmetTier?: 0 | 1 | 2 | 3;
+          targetHelmetDurability?: number;
+          targetHelmetMaxDurability?: number;
+          hitProtectedArmor?: boolean;
+          hitProtectedHelmet?: boolean;
+          armorBroken?: boolean;
+          helmetBroken?: boolean;
           hx?: number;
           hy?: number;
           hz?: number;
@@ -6401,6 +6437,13 @@ export class Game implements Subsystem {
             isHeadshot: p.isHeadshot,
             distance: p.distanceM,
           });
+          if (p.hitProtectedHelmet || p.hitProtectedArmor) {
+            this.audioManager.playArmorImpact(
+              Boolean(p.hitProtectedHelmet),
+              Boolean(p.helmetBroken || p.armorBroken),
+              p.distanceM,
+            );
+          }
           if (p.totalDamage > 0) {
             let hitX = p.hx;
             let hitY = p.hy;
@@ -6421,6 +6464,30 @@ export class Game implements Subsystem {
           this.inventoryManager.interruptHealing(i18n.t('inv.msg.healingInterruptedDmg'));
           this.player.stats.health = p.targetHealth;
           this.player.stats.shield = p.targetShield;
+          if (
+            p.targetArmorDurability !== undefined ||
+            p.targetHelmetDurability !== undefined
+          ) {
+            this.inventoryManager.applyServerGearState({
+              armorTier: p.targetArmorTier,
+              armorDurability: p.targetArmorDurability,
+              armorMaxDurability: p.targetArmorMaxDurability,
+              helmetTier: p.targetHelmetTier,
+              helmetDurability: p.targetHelmetDurability,
+              helmetMaxDurability: p.targetHelmetMaxDurability,
+            });
+          }
+          if (p.hitProtectedHelmet || p.hitProtectedArmor) {
+            const isHelm = Boolean(p.hitProtectedHelmet);
+            const broken = Boolean(isHelm ? p.helmetBroken : p.armorBroken);
+            this.player.triggerArmorImpact(isHelm, broken);
+            this.audioManager.playArmorImpact(isHelm, broken);
+            if (broken) {
+              this.uiManager.showArenaToast(
+                isHelm ? 'HELMET SHATTERED!' : 'BODY ARMOR BROKEN!',
+              );
+            }
+          }
           this.audioManager.playHitmarker(p.isHeadshot);
           const localizedWeapon = i18n.translateWeaponName(p.weaponName);
           const attackerLabel =
@@ -6433,7 +6500,19 @@ export class Game implements Subsystem {
             }),
           );
         } else {
-          this.remotePlayerManager.applyDamageUpdate(p.targetId, p.targetHealth, p.targetShield);
+          this.remotePlayerManager.applyDamageUpdate(p.targetId, p.targetHealth, p.targetShield, {
+            armorTier: p.targetArmorTier,
+            armorDurability: p.targetArmorDurability,
+            armorMaxDurability: p.targetArmorMaxDurability,
+            helmetTier: p.targetHelmetTier,
+            helmetDurability: p.targetHelmetDurability,
+            helmetMaxDurability: p.targetHelmetMaxDurability,
+            isHeadshot: p.isHeadshot,
+            hitProtectedArmor: p.hitProtectedArmor,
+            hitProtectedHelmet: p.hitProtectedHelmet,
+            armorBroken: p.armorBroken,
+            helmetBroken: p.helmetBroken,
+          });
         }
         break;
       }
@@ -6480,9 +6559,28 @@ export class Game implements Subsystem {
       }
       case 'player:vitals': {
         if (this.matchMode !== 'ranked') return;
-        const p = rawPayload as { health: number; shield: number; zoneDamage?: number };
+        const p = rawPayload as {
+          health: number;
+          shield: number;
+          zoneDamage?: number;
+          armorDurability?: number;
+          armorMaxDurability?: number;
+          helmetDurability?: number;
+          helmetMaxDurability?: number;
+        };
         this.player.stats.health = p.health;
         this.player.stats.shield = p.shield;
+        if (
+          p.armorDurability !== undefined ||
+          p.helmetDurability !== undefined
+        ) {
+          this.inventoryManager.applyServerGearState({
+            armorDurability: p.armorDurability,
+            armorMaxDurability: p.armorMaxDurability,
+            helmetDurability: p.helmetDurability,
+            helmetMaxDurability: p.helmetMaxDurability,
+          });
+        }
         if (p.zoneDamage && p.zoneDamage > 0) {
           this.uiManager.showArenaToast(i18n.t('toast.outsideZoneDmg', { dmg: p.zoneDamage }));
         }
@@ -6977,7 +7075,11 @@ export class Game implements Subsystem {
       isAiming: this.playerController.isAiming(),
       activeWeaponId: activeWeapon ? activeWeapon.definition.id : null,
       armorTier: (invSnap.armorSlot?.definition.armorLevel ?? 0) as 0 | 1 | 2 | 3,
+      armorDurability: invSnap.armorSlot?.durability ?? 0,
+      armorMaxDurability: invSnap.armorSlot?.maxDurability ?? 0,
       helmetTier: (invSnap.helmetSlot?.definition.helmetLevel ?? 0) as 0 | 1 | 2 | 3,
+      helmetDurability: invSnap.helmetSlot?.durability ?? 0,
+      helmetMaxDurability: invSnap.helmetSlot?.maxDurability ?? 0,
       backpackTier: (invSnap.backpackSlot?.definition.backpackLevel ?? 0) as 0 | 1 | 2 | 3,
       damageReductionPct: invSnap.totalArmorReductionPct,
     });

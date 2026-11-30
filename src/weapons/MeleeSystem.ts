@@ -305,10 +305,23 @@ export class MeleeSystem {
       attackerModifiers: modifiers,
       targetShield: matchedTarget.shield,
       targetDamageReductionPct: matchedTarget.damageReductionPct,
+      targetArmorReductionPct: matchedTarget.armorReductionPct,
+      targetArmorDurability: matchedTarget.armorDurability,
+      targetHelmetReductionPct: matchedTarget.helmetReductionPct,
+      targetHelmetDurability: matchedTarget.helmetDurability,
+      targetAbilityReductionPct: matchedTarget.abilityDamageReductionPct,
     });
 
     this.audioManager.playMeleeHit(meleeKind, isHeadshot);
-    this.bulletSystem.spawnImpactSparkPublic(this.impactPoint, isHeadshot);
+    if (damageResult.hitProtectedHelmet) {
+      this.audioManager.playArmorImpact(true, damageResult.helmetBroken, hitDist);
+      this.bulletSystem.spawnImpactSparkPublic(this.impactPoint, damageResult.helmetBroken, 'helmet');
+    } else if (damageResult.hitProtectedArmor) {
+      this.audioManager.playArmorImpact(false, damageResult.armorBroken, hitDist);
+      this.bulletSystem.spawnImpactSparkPublic(this.impactPoint, damageResult.armorBroken, 'armor');
+    } else {
+      this.bulletSystem.spawnImpactSparkPublic(this.impactPoint, isHeadshot);
+    }
 
     const intercepted = this.bulletSystem.dispatchRemoteHitClaim({
       targetId: matchedTarget.id,

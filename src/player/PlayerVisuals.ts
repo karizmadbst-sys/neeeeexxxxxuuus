@@ -3,6 +3,16 @@ import {
   buildFittedHelmetAssembly,
   measureHeadFitProfile,
 } from '../characters/HelmetFittingSystem';
+import {
+  buildFittedShoulderPauldron,
+  buildFittedTacticalVest,
+  getDamageStageFromIntegrity,
+  measureArmFitProfile,
+  measureTorsoFitProfile,
+  type ArmorDamageStage,
+  type ArmFitProfile,
+  type TorsoFitProfile,
+} from '../characters/TacticalArmorBuilder';
 import { getR6AnimationClips, getR6IdleClip } from '../characters/R6AnimationClips';
 import { getR6CharacterPreset } from '../characters/R6CharacterCatalog';
 import { getR6EmoteClip } from '../characters/R6EmoteClips';
@@ -39,7 +49,6 @@ import { solveGroundedLegIK } from './LegIKSolver';
 import {
   DEFAULT_R6_CUSTOMIZATION,
   getArmorIdFromTier,
-  getArmorOption,
   loadR6Customization,
   type R6ArmorId,
   type R6Customization,
@@ -59,10 +68,6 @@ function getSharedShadowGeo(): THREE.PlaneGeometry {
 const SHARED_BACKPACK_MATS = new Map<
   1 | 2 | 3,
   { bodyMat: THREE.MeshStandardMaterial; trimMat: THREE.MeshStandardMaterial }
->();
-const SHARED_VEST_MATS = new Map<
-  1 | 2 | 3,
-  { plateMat: THREE.MeshStandardMaterial; trimMat: THREE.MeshStandardMaterial; glowMat: THREE.MeshStandardMaterial }
 >();
 
 function getSharedBackpackMats(tier: 1 | 2 | 3) {
@@ -85,34 +90,6 @@ function getSharedBackpackMats(tier: 1 | 2 | 3) {
       }),
     };
     SHARED_BACKPACK_MATS.set(tier, entry);
-  }
-  return entry;
-}
-
-function getSharedVestMats(tier: 1 | 2 | 3) {
-  let entry = SHARED_VEST_MATS.get(tier);
-  if (!entry) {
-    const spec = getArmorOption(getArmorIdFromTier(tier));
-    entry = {
-      plateMat: new THREE.MeshStandardMaterial({
-        color: spec.metalHex,
-        roughness: 0.45,
-        metalness: 0.55,
-      }),
-      trimMat: new THREE.MeshStandardMaterial({
-        color: spec.trimHex,
-        roughness: 0.34,
-        metalness: 0.72,
-      }),
-      glowMat: new THREE.MeshStandardMaterial({
-        color: spec.glowHex,
-        emissive: spec.glowHex,
-        emissiveIntensity: 0.85,
-        roughness: 0.22,
-        metalness: 0.25,
-      }),
-    };
-    SHARED_VEST_MATS.set(tier, entry);
   }
   return entry;
 }
@@ -362,6 +339,17 @@ export class PlayerVisuals implements Subsystem {
   private arenaArmorTierOverride: 0 | 1 | 2 | 3 | null = null;
   private arenaHelmetTierOverride: 0 | 1 | 2 | 3 | null = null;
   private arenaBackpackTierOverride: 0 | 1 | 2 | 3 | null = null;
+  private arenaArmorDamageStage: ArmorDamageStage = 0;
+  private arenaHelmetDamageStage: ArmorDamageStage = 0;
+  private cachedTorsoProfile: TorsoFitProfile | null = null;
+  private cachedLeftArmProfile: ArmFitProfile | null = null;
+  private cachedRightArmProfile: ArmFitProfile | null = null;
+  private armorImpactFlareTimer = 0;
+  private helmetImpactFlareTimer = 0;
+  private armorImpactFlareMesh: THREE.Mesh | null = null;
+  private helmetImpactFlareMesh: THREE.Mesh | null = null;
+  private armorImpactFlareMat: THREE.MeshBasicMaterial | null = null;
+  private helmetImpactFlareMat: THREE.MeshBasicMaterial | null = null;
   private modelScale = 1.0;
 
   private glbLoadout: PlayerGlbLoadout = {};
@@ -633,10 +621,19 @@ export class PlayerVisuals implements Subsystem {
     this.backHolsterGroup.position.set(0, 0, 0);
     this.torsoArmorGroup.scale.setScalar(1);
     this.torsoArmorGroup.position.set(0, 0, 0);
+    this.leftArmArmorGroup.removeFromParent();
+    this.leftArmArmorGroup.scale.setScalar(1);
+    this.leftArmArmorGroup.position.set(0, 0, 0);
+    this.rightArmArmorGroup.removeFromParent();
+    this.rightArmArmorGroup.scale.setScalar(1);
+    this.rightArmArmorGroup.position.set(0, 0, 0);
     this.headArmorGroup.scale.setScalar(1);
     this.headArmorGroup.position.set(0, 0, 0);
     this.headAccessoryGroup.scale.setScalar(1);
     this.headAccessoryGroup.position.set(0, 0, 0);
+    this.cachedTorsoProfile = null;
+    this.cachedLeftArmProfile = null;
+    this.cachedRightArmProfile = null;
     this.hasInitializedStance = false;
 
     if (this.modelGroup) {
@@ -644,6 +641,7 @@ export class PlayerVisuals implements Subsystem {
       this.attachStandardRigMounts(this.modelGroup);
       this.applyWeaponSocketForId(this.equippedWeaponId);
       this.rebuildBackHolster();
+      this.rebuildTacticalGearOverlays();
     }
   }
 
@@ -717,8 +715,13 @@ export class PlayerVisuals implements Subsystem {
     this.backAccessoryGroup.removeFromParent();
     this.backHolsterGroup.removeFromParent();
     this.torsoArmorGroup.removeFromParent();
+    this.leftArmArmorGroup.removeFromParent();
+    this.rightArmArmorGroup.removeFromParent();
     this.headArmorGroup.removeFromParent();
     this.headAccessoryGroup.removeFromParent();
+    this.cachedTorsoProfile = null;
+    this.cachedLeftArmProfile = null;
+    this.cachedRightArmProfile = null;
 
     if (rig.hasRightHandBone && rig.bones.RightHand) {
       rig.bones.RightHand.add(this.weaponSocket);
@@ -753,6 +756,27 @@ export class PlayerVisuals implements Subsystem {
       this.backAccessoryGroup.position.set(0, 1.18, 0);
       this.backHolsterGroup.position.set(0, 1.18, 0);
       this.torsoArmorGroup.position.set(0, 1.18, 0);
+    }
+
+    if (rig.bones.LeftUpperArm) {
+      rig.bones.LeftUpperArm.getWorldScale(this.ikTempVec);
+      const lScale = Math.max(
+        0.0005,
+        (Math.abs(this.ikTempVec.x) + Math.abs(this.ikTempVec.y) + Math.abs(this.ikTempVec.z)) / 3,
+      );
+      rig.bones.LeftUpperArm.add(this.leftArmArmorGroup);
+      this.leftArmArmorGroup.position.set(0, 0, 0);
+      this.leftArmArmorGroup.scale.setScalar(1 / lScale);
+    }
+    if (rig.bones.RightUpperArm) {
+      rig.bones.RightUpperArm.getWorldScale(this.ikTempVec);
+      const rScale = Math.max(
+        0.0005,
+        (Math.abs(this.ikTempVec.x) + Math.abs(this.ikTempVec.y) + Math.abs(this.ikTempVec.z)) / 3,
+      );
+      rig.bones.RightUpperArm.add(this.rightArmArmorGroup);
+      this.rightArmArmorGroup.position.set(0, 0, 0);
+      this.rightArmArmorGroup.scale.setScalar(1 / rScale);
     }
 
     if (rig.bones.Head) {
@@ -962,11 +986,24 @@ export class PlayerVisuals implements Subsystem {
     armorTier: 0 | 1 | 2 | 3 | null,
     helmetTier: 0 | 1 | 2 | 3 | null,
     backpackTier: 0 | 1 | 2 | 3 | null,
+    armorIntegrityPct = 100,
+    helmetIntegrityPct = 100,
   ): void {
+    const nextArmorStage: ArmorDamageStage =
+      armorTier === 1 || armorTier === 2 || armorTier === 3
+        ? getDamageStageFromIntegrity(armorIntegrityPct)
+        : 0;
+    const nextHelmetStage: ArmorDamageStage =
+      helmetTier === 1 || helmetTier === 2 || helmetTier === 3
+        ? getDamageStageFromIntegrity(helmetIntegrityPct)
+        : 0;
+
     if (
       this.arenaArmorTierOverride === armorTier &&
       this.arenaHelmetTierOverride === helmetTier &&
-      this.arenaBackpackTierOverride === backpackTier
+      this.arenaBackpackTierOverride === backpackTier &&
+      this.arenaArmorDamageStage === nextArmorStage &&
+      this.arenaHelmetDamageStage === nextHelmetStage
     ) {
       return;
     }
@@ -980,11 +1017,33 @@ export class PlayerVisuals implements Subsystem {
     this.arenaArmorTierOverride = armorTier;
     this.arenaHelmetTierOverride = helmetTier;
     this.arenaBackpackTierOverride = backpackTier;
+    this.arenaArmorDamageStage = nextArmorStage;
+    this.arenaHelmetDamageStage = nextHelmetStage;
 
     if (wasWearingHelmet !== isNowWearingHelmet) {
       this.applyCustomizationMaterialsAndGear();
     } else {
       this.rebuildTacticalGearOverlays();
+    }
+  }
+
+  triggerArmorImpact(isHeadshot: boolean, shattered = false): void {
+    if (isHeadshot) {
+      if (
+        this.arenaHelmetTierOverride === 1 ||
+        this.arenaHelmetTierOverride === 2 ||
+        this.arenaHelmetTierOverride === 3
+      ) {
+        this.helmetImpactFlareTimer = shattered ? 0.26 : 0.16;
+        if (this.helmetImpactFlareMat) {
+          this.helmetImpactFlareMat.color.setHex(shattered ? 0xf43f5e : 0x38bdf8);
+        }
+      }
+    } else if (this.getEffectiveArmorId() !== 'none') {
+      this.armorImpactFlareTimer = shattered ? 0.26 : 0.16;
+      if (this.armorImpactFlareMat) {
+        this.armorImpactFlareMat.color.setHex(shattered ? 0xf43f5e : 0xfbbf24);
+      }
     }
   }
 
@@ -1670,11 +1729,13 @@ export class PlayerVisuals implements Subsystem {
     this.backAccessoryGroup.clear();
     this.overlayShadowMeshes.length = 0;
     this.overlayDetailMeshes.length = 0;
+    this.armorImpactFlareMesh = null;
+    this.helmetImpactFlareMesh = null;
 
     const geos = getSharedGearGeos();
     const effectiveArmorId = this.getEffectiveArmorId();
 
-    // 1. Tactical Vest Overlays calibrated for R6 Chest (0.62w x 0.33d)
+    // 1. Tactical Plate Carrier / Ballistic Vest fitted to character's torso & upper arms (R6 & GLB)
     if (effectiveArmorId !== 'none') {
       const tier: 1 | 2 | 3 =
         effectiveArmorId === 'nether_gold_lv3'
@@ -1682,31 +1743,89 @@ export class PlayerVisuals implements Subsystem {
           : effectiveArmorId === 'diamond_lv2'
             ? 2
             : 1;
-      const mats = getSharedVestMats(tier);
+      const damageStage = this.arenaArmorTierOverride !== null ? this.arenaArmorDamageStage : 0;
 
-      const frontPlate = new THREE.Mesh(geos.vestPlate, mats.plateMat);
-      frontPlate.position.set(0, 0.06, 0.185);
-      frontPlate.castShadow = this.shadowCastingEnabled;
-      const backPlate = new THREE.Mesh(geos.vestPlate, mats.plateMat);
-      backPlate.position.set(0, 0.06, -0.185);
-      backPlate.castShadow = this.shadowCastingEnabled;
-      const emblem = new THREE.Mesh(geos.vestEmblem, tier >= 2 ? mats.glowMat : mats.trimMat);
-      emblem.position.set(0, 0.12, 0.214);
-      emblem.visible = this.microDetailVisible;
-      this.overlayShadowMeshes.push(frontPlate, backPlate);
-      this.overlayDetailMeshes.push(emblem);
-      this.torsoArmorGroup.add(frontPlate, backPlate, emblem);
+      if (!this.cachedTorsoProfile) {
+        this.cachedTorsoProfile = measureTorsoFitProfile(
+          this.chestBone,
+          this.glbBodyInstance ? this.glbBodyInstance.root : this.modelGroup,
+        );
+      }
+      const builtVest = buildFittedTacticalVest(
+        this.cachedTorsoProfile,
+        tier,
+        damageStage,
+        this.shadowCastingEnabled,
+        this.microDetailVisible,
+      );
+      for (let i = 0; i < builtVest.shadowMeshes.length; i++) {
+        this.overlayShadowMeshes.push(builtVest.shadowMeshes[i]);
+      }
+      for (let i = 0; i < builtVest.detailMeshes.length; i++) {
+        this.overlayDetailMeshes.push(builtVest.detailMeshes[i]);
+      }
+      this.torsoArmorGroup.add(builtVest.group);
+
+      // Localized armor impact flare halo (invisible unless hit)
+      if (!this.armorImpactFlareMat) {
+        this.armorImpactFlareMat = new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+      }
+      const flareMesh = new THREE.Mesh(geos.vestPlate, this.armorImpactFlareMat);
+      flareMesh.position.set(
+        this.cachedTorsoProfile.centerX,
+        this.cachedTorsoProfile.centerY + this.cachedTorsoProfile.height * 0.04,
+        this.cachedTorsoProfile.centerZ + this.cachedTorsoProfile.depth * 0.5 + 0.055,
+      );
+      flareMesh.scale.set(
+        this.cachedTorsoProfile.width * 1.4,
+        this.cachedTorsoProfile.height * 1.35,
+        1.1,
+      );
+      flareMesh.visible = this.armorImpactFlareTimer > 0;
+      this.armorImpactFlareMesh = flareMesh;
+      this.torsoArmorGroup.add(flareMesh);
 
       if (tier >= 2) {
-        // LeftUpperArm is +X, RightUpperArm is -X
-        const lPauldron = new THREE.Mesh(geos.vestPauldron, mats.plateMat);
-        lPauldron.position.set(0.032, 0.018, 0);
-        lPauldron.rotation.z = -0.32;
-        const rPauldron = new THREE.Mesh(geos.vestPauldron, mats.plateMat);
-        rPauldron.position.set(-0.032, 0.018, 0);
-        rPauldron.rotation.z = 0.32;
-        this.leftArmArmorGroup.add(lPauldron);
-        this.rightArmArmorGroup.add(rPauldron);
+        if (!this.cachedLeftArmProfile) {
+          this.cachedLeftArmProfile = measureArmFitProfile(this.supportUpperArmBone, 1);
+        }
+        if (!this.cachedRightArmProfile) {
+          this.cachedRightArmProfile = measureArmFitProfile(this.triggerUpperArmBone, -1);
+        }
+        const leftPauldron = buildFittedShoulderPauldron(
+          this.cachedLeftArmProfile,
+          tier,
+          damageStage,
+          this.shadowCastingEnabled,
+          this.microDetailVisible,
+        );
+        const rightPauldron = buildFittedShoulderPauldron(
+          this.cachedRightArmProfile,
+          tier,
+          damageStage,
+          this.shadowCastingEnabled,
+          this.microDetailVisible,
+        );
+        for (let i = 0; i < leftPauldron.shadowMeshes.length; i++) {
+          this.overlayShadowMeshes.push(leftPauldron.shadowMeshes[i]);
+        }
+        for (let i = 0; i < rightPauldron.shadowMeshes.length; i++) {
+          this.overlayShadowMeshes.push(rightPauldron.shadowMeshes[i]);
+        }
+        for (let i = 0; i < leftPauldron.detailMeshes.length; i++) {
+          this.overlayDetailMeshes.push(leftPauldron.detailMeshes[i]);
+        }
+        for (let i = 0; i < rightPauldron.detailMeshes.length; i++) {
+          this.overlayDetailMeshes.push(rightPauldron.detailMeshes[i]);
+        }
+        this.leftArmArmorGroup.add(leftPauldron.group);
+        this.rightArmArmorGroup.add(rightPauldron.group);
       }
     }
 
@@ -1725,6 +1844,7 @@ export class PlayerVisuals implements Subsystem {
           helmetTier,
           this.shadowCastingEnabled,
           this.microDetailVisible,
+          this.arenaHelmetDamageStage,
         );
         for (let i = 0; i < builtHelmet.shadowMeshes.length; i++) {
           this.overlayShadowMeshes.push(builtHelmet.shadowMeshes[i]);
@@ -1733,6 +1853,25 @@ export class PlayerVisuals implements Subsystem {
           this.overlayDetailMeshes.push(builtHelmet.detailMeshes[i]);
         }
         this.headArmorGroup.add(builtHelmet.group);
+
+        if (!this.helmetImpactFlareMat) {
+          this.helmetImpactFlareMat = new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+          });
+        }
+        const hFlare = new THREE.Mesh(geos.vestPauldron, this.helmetImpactFlareMat);
+        hFlare.position.copy(builtHelmet.fit.position);
+        hFlare.scale.set(
+          builtHelmet.fit.scale.x * 2.35,
+          builtHelmet.fit.scale.y * 2.25,
+          builtHelmet.fit.scale.z * 2.35,
+        );
+        hFlare.visible = this.helmetImpactFlareTimer > 0;
+        this.helmetImpactFlareMesh = hFlare;
+        this.headArmorGroup.add(hFlare);
       }
     }
 
@@ -3999,6 +4138,22 @@ export class PlayerVisuals implements Subsystem {
     skipIk = false,
   ): void {
     this.setMicroDetailVisible(!reducedDetail && !skipIk);
+    if (this.armorImpactFlareTimer > 0) {
+      this.armorImpactFlareTimer = Math.max(0, this.armorImpactFlareTimer - delta);
+      if (this.armorImpactFlareMesh && this.armorImpactFlareMat) {
+        const active = this.armorImpactFlareTimer > 0;
+        this.armorImpactFlareMesh.visible = active;
+        this.armorImpactFlareMat.opacity = active ? Math.min(0.42, this.armorImpactFlareTimer * 2.2) : 0;
+      }
+    }
+    if (this.helmetImpactFlareTimer > 0) {
+      this.helmetImpactFlareTimer = Math.max(0, this.helmetImpactFlareTimer - delta);
+      if (this.helmetImpactFlareMesh && this.helmetImpactFlareMat) {
+        const active = this.helmetImpactFlareTimer > 0;
+        this.helmetImpactFlareMesh.visible = active;
+        this.helmetImpactFlareMat.opacity = active ? Math.min(0.45, this.helmetImpactFlareTimer * 2.2) : 0;
+      }
+    }
     this.root.position.copy(snapshot.position);
     if (snapshot.weaponId !== undefined && snapshot.weaponId !== this.equippedWeaponId) {
       this.applyWeaponSocketForId(snapshot.weaponId);
@@ -4390,5 +4545,11 @@ export class PlayerVisuals implements Subsystem {
     this.leftArmArmorGroup.clear();
     this.rightArmArmorGroup.clear();
     this.backAccessoryGroup.clear();
+    this.armorImpactFlareMat?.dispose();
+    this.armorImpactFlareMat = null;
+    this.helmetImpactFlareMat?.dispose();
+    this.helmetImpactFlareMat = null;
+    this.armorImpactFlareMesh = null;
+    this.helmetImpactFlareMesh = null;
   }
 }

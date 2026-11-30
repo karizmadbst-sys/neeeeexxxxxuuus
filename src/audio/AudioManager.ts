@@ -680,6 +680,38 @@ export class AudioManager implements Subsystem {
     }
   }
 
+  playArmorImpact(
+    isHelmet: boolean,
+    isBroken = false,
+    distanceMeters = 0,
+  ): void {
+    if (this.settings.muted || this.settings.masterVolume <= 0.001) return;
+    const atten = this.computeSpatialGain(distanceMeters, 52);
+    if (atten <= 0.02) return;
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+
+    if (isHelmet) {
+      // Metallic aramid/titanium helmet ricochet ping
+      this.playTone(1760, 940, 0.085, 'triangle', 0.14 * atten, 0);
+      this.playTone(2580, 1480, 0.06, 'sine', 0.1 * atten, 0.01);
+      this.playFilteredNoiseBurst(0, 0.06, 'bandpass', 3600, 1800, 2.4, 0.15 * atten);
+      if (isBroken) {
+        this.playTone(980, 320, 0.14, 'sawtooth', 0.16 * atten, 0.02);
+        this.playFilteredNoiseBurst(0.02, 0.16, 'highpass', 1900, 4200, 1.3, 0.2 * atten);
+      }
+    } else {
+      // Dense SAPI ceramic / Kevlar chest rig ballistic punch
+      this.playTone(480, 135, 0.085, 'triangle', 0.17 * atten, 0);
+      this.playTone(890, 410, 0.055, 'square', 0.08 * atten, 0.008);
+      this.playFilteredNoiseBurst(0, 0.065, 'bandpass', 1850, 650, 1.5, 0.16 * atten);
+      if (isBroken) {
+        this.playTone(620, 190, 0.15, 'sawtooth', 0.18 * atten, 0.018);
+        this.playFilteredNoiseBurst(0.02, 0.18, 'bandpass', 2400, 720, 1.1, 0.22 * atten);
+      }
+    }
+  }
+
   playSurfaceImpact(
     surface: ImpactSurfaceType,
     distanceMeters = 0,
@@ -688,6 +720,10 @@ export class AudioManager implements Subsystem {
     if (this.settings.muted || this.settings.masterVolume <= 0.001) return;
     if (surface === 'gloo') {
       this.playGlooHit(distanceMeters);
+      return;
+    }
+    if (surface === 'armor' || surface === 'helmet') {
+      this.playArmorImpact(surface === 'helmet', false, distanceMeters);
       return;
     }
     const atten = this.computeSpatialGain(distanceMeters, 48);

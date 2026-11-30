@@ -142,15 +142,16 @@ export class GlooWallManager {
 
     this.shardGeo = new THREE.OctahedronGeometry(0.11, 0);
 
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 64; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: 0xbae6fd,
         emissive: 0x38bdf8,
-        emissiveIntensity: 0.52,
-        roughness: 0.18,
-        metalness: 0.15,
+        emissiveIntensity: 0.95,
+        roughness: 0.14,
+        metalness: 0.2,
+        flatShading: true,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.95,
       });
       const mesh = new THREE.Mesh(this.shardGeo, mat);
       mesh.visible = false;
@@ -596,10 +597,16 @@ export class GlooWallManager {
       rig.root.rotation.order = 'YXZ';
       rig.mainMat.transparent = true;
       rig.mainMat.depthWrite = false;
+      rig.coreMat.transparent = true;
+      rig.coreMat.depthWrite = false;
       rig.accentMat.transparent = true;
       rig.accentMat.depthWrite = false;
       rig.rimMat.transparent = true;
       rig.rimMat.depthWrite = false;
+      if (rig.ribbonMat) {
+        rig.ribbonMat.transparent = true;
+        rig.ribbonMat.depthWrite = false;
+      }
       rig.frostRingMat.transparent = true;
       rig.frostRingMat.depthWrite = false;
       rig.root.traverse((obj) => {
@@ -628,12 +635,19 @@ export class GlooWallManager {
       rig.mainMat.emissive.setHex(0x06b6d4);
       rig.mainMat.emissiveIntensity = 0.45 + pulse * 0.2;
       rig.mainMat.opacity = 0.44 + pulse * 0.08;
+      rig.coreMat.color.setHex(0x38bdf8);
+      rig.coreMat.emissive.setHex(0x0ea5e9);
+      rig.coreMat.opacity = 0.52;
       rig.accentMat.color.setHex(0x22d3ee);
       rig.accentMat.emissive.setHex(0x38bdf8);
       rig.accentMat.emissiveIntensity = 0.65;
       rig.accentMat.opacity = 0.56;
       rig.rimMat.color.setHex(0xa5f3fc);
       rig.rimMat.opacity = 0.85;
+      if (rig.ribbonMat) {
+        rig.ribbonMat.color.setHex(0x67e8f9);
+        rig.ribbonMat.opacity = 0.58;
+      }
       rig.frostRingMat.color.setHex(0x38bdf8);
       rig.frostRingMat.opacity = 0.68 + pulse * 0.16;
     } else {
@@ -641,12 +655,19 @@ export class GlooWallManager {
       rig.mainMat.emissive.setHex(0xdc2626);
       rig.mainMat.emissiveIntensity = 0.5 + pulse * 0.22;
       rig.mainMat.opacity = 0.4 + pulse * 0.08;
+      rig.coreMat.color.setHex(0xf87171);
+      rig.coreMat.emissive.setHex(0xef4444);
+      rig.coreMat.opacity = 0.48;
       rig.accentMat.color.setHex(0xf87171);
       rig.accentMat.emissive.setHex(0xef4444);
       rig.accentMat.emissiveIntensity = 0.7;
       rig.accentMat.opacity = 0.52;
       rig.rimMat.color.setHex(0xfecaca);
       rig.rimMat.opacity = 0.84;
+      if (rig.ribbonMat) {
+        rig.ribbonMat.color.setHex(0xf87171);
+        rig.ribbonMat.opacity = 0.52;
+      }
       rig.frostRingMat.color.setHex(0xef4444);
       rig.frostRingMat.opacity = 0.68 + pulse * 0.16;
     }
@@ -778,6 +799,66 @@ export class GlooWallManager {
     this.spawnFormationBurst(entity);
   }
 
+  getWallImpactColors(targetId: string): { primaryHex: number; accentHex: number } | null {
+    const wallId = extractGlooWallIdFromTarget(targetId);
+    if (!wallId) return null;
+    const entity = this.walls.get(wallId);
+    if (!entity) return null;
+    if (entity.skin.fxStyle === 'rainbow_prism') {
+      const hue = (entity.ambientAge * 0.45) % 1;
+      const cA = new THREE.Color().setHSL(hue, 0.92, 0.62).getHex();
+      const cB = new THREE.Color().setHSL((hue + 0.35) % 1, 0.95, 0.66).getHex();
+      return { primaryHex: cA, accentHex: cB };
+    }
+    return {
+      primaryHex: new THREE.Color(entity.skin.shardHex).getHex(),
+      accentHex: new THREE.Color(entity.skin.emissiveHex).getHex(),
+    };
+  }
+
+  spawnImpactAt(targetId: string, point: THREE.Vector3, normal: THREE.Vector3): void {
+    const wallId = extractGlooWallIdFromTarget(targetId);
+    if (!wallId) return;
+    const entity = this.walls.get(wallId);
+    if (!entity || entity.destroying) return;
+    const isRainbow = entity.skin.fxStyle === 'rainbow_prism';
+    for (let i = 0; i < 6; i++) {
+      const shard = this.shards[this.shardCursor];
+      this.shardCursor = (this.shardCursor + 1) % this.shards.length;
+      shard.active = true;
+      shard.age = 0;
+      shard.duration = 0.34 + Math.random() * 0.22;
+      shard.baseScale = 0.45 + Math.random() * 0.55;
+      if (isRainbow) {
+        const hue = (entity.ambientAge * 0.35 + i * 0.17) % 1;
+        shard.mat.color.setHSL(hue, 0.92, 0.64);
+        shard.mat.emissive.setHSL((hue + 0.12) % 1, 0.95, 0.55);
+      } else {
+        shard.mat.color.set(entity.skin.shardHex);
+        shard.mat.emissive.set(entity.skin.emissiveHex);
+      }
+      shard.mat.opacity = 0.96;
+      shard.mesh.visible = true;
+      shard.mesh.position.set(
+        point.x + (Math.random() - 0.5) * 0.16,
+        point.y + (Math.random() - 0.5) * 0.16,
+        point.z + (Math.random() - 0.5) * 0.16,
+      );
+      shard.mesh.scale.set(shard.baseScale * 0.72, shard.baseScale * 1.45, shard.baseScale * 0.72);
+      const speed = 2.8 + Math.random() * 3.4;
+      shard.vel.set(
+        normal.x * speed * 0.75 + (Math.random() - 0.5) * speed,
+        normal.y * speed * 0.5 + 1.2 + Math.random() * 2.4,
+        normal.z * speed * 0.75 + (Math.random() - 0.5) * speed,
+      );
+      shard.rotVel.set(
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+      );
+    }
+  }
+
   applyLocalDamage(wallId: string, rawDamage: number): void {
     const entity = this.walls.get(wallId);
     if (!entity || entity.destroying || entity.hp <= 0) return;
@@ -808,6 +889,7 @@ export class GlooWallManager {
         3.9,
         entity.skin.shardHex,
         entity.skin.emissiveHex,
+        entity.skin.fxStyle === 'rainbow_prism',
       );
       this.scratchPos.set(entity.x, entity.y + 1.15 * entity.heightScale, entity.z);
       this.callbacks.onWallDamaged?.(entity.id, entity.hp, entity.maxHp, this.scratchPos);
@@ -830,10 +912,11 @@ export class GlooWallManager {
       entity.x,
       entity.y + 1.25 * entity.heightScale,
       entity.z,
-      18,
-      5.6,
+      20,
+      5.8,
       entity.skin.shardHex,
       entity.skin.emissiveHex,
+      entity.skin.fxStyle === 'rainbow_prism',
     );
     this.scratchPos.set(entity.x, entity.y + 1.15 * entity.heightScale, entity.z);
     this.callbacks.onWallDestroyed?.(entity.id, this.scratchPos);
@@ -850,7 +933,7 @@ export class GlooWallManager {
     entity.hpFillMesh.position.x = -0.72 * (1 - ratio);
     const fillMat = entity.hpFillMesh.material as THREE.MeshBasicMaterial;
     if (ratio > 0.55) {
-      fillMat.color.setHex(0x38bdf8);
+      fillMat.color.set(entity.skin.accentHex);
     } else if (ratio > 0.25) {
       fillMat.color.setHex(0xfacc15);
     } else {
@@ -859,10 +942,11 @@ export class GlooWallManager {
   }
 
   private spawnFormationBurst(entity: GlooWallEntity): void {
-    for (let i = 0; i < 12; i++) {
+    const isRainbow = entity.skin.fxStyle === 'rainbow_prism';
+    for (let i = 0; i < 14; i++) {
       const shard = this.shards[this.shardCursor];
       this.shardCursor = (this.shardCursor + 1) % this.shards.length;
-      const t = (i / 11) * 2 - 1;
+      const t = (i / 13) * 2 - 1;
       const theta = t * GLOO_WALL_ARC_HALF_ANGLE * 0.92;
       const lx = GLOO_WALL_ARC_RADIUS * Math.sin(theta);
       const lz = GLOO_WALL_ARC_RADIUS * (Math.cos(theta) - 1);
@@ -871,24 +955,30 @@ export class GlooWallManager {
 
       shard.active = true;
       shard.age = 0;
-      shard.duration = 0.36 + Math.random() * 0.22;
+      shard.duration = 0.4 + Math.random() * 0.24;
       shard.baseScale = 0.55 + Math.random() * 0.65;
-      this.scratchColor.set(entity.skin.shardHex);
-      shard.mat.color.copy(this.scratchColor);
-      shard.mat.emissive.set(entity.skin.emissiveHex);
-      shard.mat.opacity = 0.94;
+      if (isRainbow) {
+        const hue = i / 14;
+        shard.mat.color.setHSL(hue, 0.94, 0.65);
+        shard.mat.emissive.setHSL((hue + 0.14) % 1, 0.95, 0.55);
+      } else {
+        this.scratchColor.set(entity.skin.shardHex);
+        shard.mat.color.copy(this.scratchColor);
+        shard.mat.emissive.set(entity.skin.emissiveHex);
+      }
+      shard.mat.opacity = 0.96;
       shard.mesh.visible = true;
       shard.mesh.position.set(wx, entity.y + 0.14 + Math.random() * 0.55, wz);
-      shard.mesh.scale.setScalar(shard.baseScale);
+      shard.mesh.scale.set(shard.baseScale * 0.72, shard.baseScale * 1.45, shard.baseScale * 0.72);
       shard.vel.set(
-        (Math.random() - 0.5) * 1.9 + entity.sinY * 0.9,
-        2.5 + Math.random() * 2.8,
-        (Math.random() - 0.5) * 1.9 + entity.cosY * 0.9,
+        (Math.random() - 0.5) * 2.1 + entity.sinY * 0.9,
+        2.7 + Math.random() * 3.0,
+        (Math.random() - 0.5) * 2.1 + entity.cosY * 0.9,
       );
       shard.rotVel.set(
-        (Math.random() - 0.5) * 10,
-        (Math.random() - 0.5) * 10,
-        (Math.random() - 0.5) * 10,
+        (Math.random() - 0.5) * 11,
+        (Math.random() - 0.5) * 11,
+        (Math.random() - 0.5) * 11,
       );
     }
   }
@@ -901,6 +991,7 @@ export class GlooWallManager {
     speed: number,
     shardHex: string,
     emissiveHex: string,
+    rainbow = false,
   ): void {
     for (let i = 0; i < count; i++) {
       const shard = this.shards[this.shardCursor];
@@ -909,17 +1000,23 @@ export class GlooWallManager {
       shard.age = 0;
       shard.duration = 0.42 + Math.random() * 0.26;
       shard.baseScale = 0.65 + Math.random() * 0.75;
-      this.scratchColor.set(shardHex);
-      shard.mat.color.copy(this.scratchColor);
-      shard.mat.emissive.set(emissiveHex);
-      shard.mat.opacity = 0.94;
+      if (rainbow) {
+        const hue = (i / Math.max(1, count) + Math.random() * 0.15) % 1;
+        shard.mat.color.setHSL(hue, 0.94, 0.65);
+        shard.mat.emissive.setHSL((hue + 0.14) % 1, 0.95, 0.55);
+      } else {
+        this.scratchColor.set(shardHex);
+        shard.mat.color.copy(this.scratchColor);
+        shard.mat.emissive.set(emissiveHex);
+      }
+      shard.mat.opacity = 0.96;
       shard.mesh.visible = true;
       shard.mesh.position.set(
         x + (Math.random() - 0.5) * 2.2,
         y + (Math.random() - 0.5) * 1.1,
         z + (Math.random() - 0.5) * 0.8,
       );
-      shard.mesh.scale.setScalar(shard.baseScale);
+      shard.mesh.scale.set(shard.baseScale * 0.72, shard.baseScale * 1.45, shard.baseScale * 0.72);
       shard.vel.set(
         (Math.random() - 0.5) * speed * 1.4,
         1.5 + Math.random() * speed * 0.95,
@@ -1172,10 +1269,13 @@ export class GlooWallManager {
         );
         rig.mainMat.transparent = true;
         rig.mainMat.opacity = Math.max(0, skin.opacity * (1 - p));
+        rig.coreMat.transparent = true;
+        rig.coreMat.opacity = Math.max(0, 1 - p);
         rig.accentMat.transparent = true;
         rig.accentMat.opacity = Math.max(0, 1 - p);
+        if (rig.ribbonMat) rig.ribbonMat.opacity = Math.max(0, 0.78 * (1 - p));
         if (rig.crackMat) rig.crackMat.opacity = Math.max(0, 0.92 * (1 - p));
-        rig.rimMat.opacity = Math.max(0, 0.84 * (1 - p));
+        rig.rimMat.opacity = Math.max(0, 0.9 * (1 - p));
         rig.frostRingMat.opacity = Math.max(0, 0.85 * (1 - p));
         if (p >= 1) {
           toDelete.push(id);
@@ -1199,7 +1299,7 @@ export class GlooWallManager {
         const ringScale = 0.28 + 0.96 * easeOutCubic - Math.max(0, t - 0.72) * 0.85;
         rig.frostRing.scale.set(ringScale, ringScale, 1);
         rig.frostRingMat.opacity = 0.95 - t * 0.28;
-        spawnFlash = (1 - t) * (1 - t) * 1.15;
+        spawnFlash = (1 - t) * (1 - t) * 1.25;
       } else {
         rig.wallRoot.scale.set(1, heightScale, 1);
         rig.frostRing.scale.set(1, 1, 1);
@@ -1208,49 +1308,66 @@ export class GlooWallManager {
 
       let ambientEmissiveDelta = 0;
       switch (skin.fxStyle) {
-        case 'frost_shimmer':
-          ambientEmissiveDelta = Math.sin(wall.ambientAge * 3.1) * 0.08;
+        case 'crystal_prism':
+          ambientEmissiveDelta = Math.sin(wall.ambientAge * 3.1) * 0.1;
+          break;
+        case 'electric_arc':
+          ambientEmissiveDelta =
+            Math.sin(wall.ambientAge * 6.5) * 0.12 +
+            (Math.sin(wall.ambientAge * 19.0) > 0.85 ? 0.22 : 0);
           break;
         case 'ember_pulse':
-          ambientEmissiveDelta = (Math.sin(wall.ambientAge * 4.4) * 0.5 + 0.5) * 0.22;
+          ambientEmissiveDelta = (Math.sin(wall.ambientAge * 4.4) * 0.5 + 0.5) * 0.24;
           break;
         case 'holo_scan':
-          ambientEmissiveDelta = Math.sin(wall.ambientAge * 5.2) * 0.14;
-          rig.rimMat.opacity = 0.68 + Math.sin(wall.ambientAge * 6.0) * 0.22;
+          ambientEmissiveDelta = Math.sin(wall.ambientAge * 5.2) * 0.16;
+          rig.rimMat.opacity = 0.72 + Math.sin(wall.ambientAge * 6.0) * 0.22;
           break;
         case 'arcane_glow':
-          ambientEmissiveDelta = Math.sin(wall.ambientAge * 2.6) * 0.16;
+          ambientEmissiveDelta = Math.sin(wall.ambientAge * 2.6) * 0.18;
           break;
         case 'toxic_surge':
-          ambientEmissiveDelta = (Math.sin(wall.ambientAge * 3.8) * 0.5 + 0.5) * 0.18;
+          ambientEmissiveDelta = (Math.sin(wall.ambientAge * 3.8) * 0.5 + 0.5) * 0.2;
           break;
         case 'solar_gleam':
-          ambientEmissiveDelta = Math.sin(wall.ambientAge * 2.2) * 0.1;
+          ambientEmissiveDelta = Math.sin(wall.ambientAge * 2.2) * 0.14;
           break;
+        case 'rainbow_prism': {
+          const hue = (wall.ambientAge * 0.24) % 1;
+          rig.mainMat.emissive.setHSL(hue, 0.9, 0.55);
+          rig.coreMat.emissive.setHSL((hue + 0.18) % 1, 0.95, 0.58);
+          if (rig.ribbonMat) {
+            rig.ribbonMat.color.setHSL((hue + 0.52) % 1, 0.96, 0.64);
+          }
+          rig.frostRingMat.color.setHSL((hue + 0.32) % 1, 0.92, 0.6);
+          ambientEmissiveDelta = Math.sin(wall.ambientAge * 3.6) * 0.16;
+          break;
+        }
       }
 
       for (let d = 0; d < rig.animatedDecor.length; d++) {
         const dec = rig.animatedDecor[d];
-        if (skin.silhouette === 'prism_crown' || skin.silhouette === 'monolith_spires') {
-          dec.rotation.y += safeDt * 1.35;
-        } else if (skin.silhouette === 'holo_grid') {
-          dec.position.y = 1.02 + Math.sin(wall.ambientAge * 2.6) * 0.56;
+        if (skin.silhouette === 'twin_spire_halo' && d === 0) {
+          dec.rotation.z += safeDt * 1.45;
+        } else if (rig.ribbonMat && d >= rig.animatedDecor.length - 2) {
+          dec.position.y = Math.sin(wall.ambientAge * 2.8 + d * 1.6) * 0.04;
         } else {
-          const pulse = 1 + Math.sin(wall.ambientAge * 3.8 + d) * 0.05;
-          dec.scale.z = 0.32 * pulse;
+          const pulse = 1 + Math.sin(wall.ambientAge * 3.4 + d) * 0.04;
+          dec.scale.set(pulse, pulse, pulse);
         }
       }
 
       let hitFlash = 0;
       if (wall.hitFlashTimer > 0) {
         wall.hitFlashTimer = Math.max(0, wall.hitFlashTimer - safeDt);
-        hitFlash = (wall.hitFlashTimer / 0.14) * 1.15;
+        hitFlash = (wall.hitFlashTimer / 0.14) * 1.2;
       }
       rig.mainMat.emissiveIntensity = Math.max(
-        0.08,
+        0.12,
         skin.baseEmissiveIntensity + ambientEmissiveDelta + spawnFlash + hitFlash,
       );
-      rig.accentMat.emissiveIntensity = 0.42 + spawnFlash * 0.9 + hitFlash * 0.6 + ambientEmissiveDelta;
+      rig.coreMat.emissiveIntensity = 1.15 + ambientEmissiveDelta * 1.4 + spawnFlash * 0.9 + hitFlash * 0.8;
+      rig.accentMat.emissiveIntensity = 0.52 + spawnFlash * 0.9 + hitFlash * 0.6 + ambientEmissiveDelta;
 
       if (wall.hpVisibleTimer > 0) {
         wall.hpVisibleTimer = Math.max(0, wall.hpVisibleTimer - safeDt);
@@ -1281,8 +1398,12 @@ export class GlooWallManager {
       shard.mesh.rotation.y += shard.rotVel.y * safeDt;
       shard.mesh.rotation.z += shard.rotVel.z * safeDt;
       const lifeRatio = Math.max(0.05, 1 - shard.age / shard.duration);
-      shard.mesh.scale.setScalar(shard.baseScale * lifeRatio);
-      shard.mat.opacity = Math.min(0.95, lifeRatio * 1.15);
+      shard.mesh.scale.set(
+        shard.baseScale * 0.72 * lifeRatio,
+        shard.baseScale * 1.45 * lifeRatio,
+        shard.baseScale * 0.72 * lifeRatio,
+      );
+      shard.mat.opacity = Math.min(0.96, lifeRatio * 1.15);
     }
   }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getArmorIdFromTier, getArmorOption } from '../player/R6CustomizationData';
+import type { ArmorDamageStage } from './TacticalArmorBuilder';
 
 export type HelmetTier = 1 | 2 | 3;
 
@@ -543,7 +544,6 @@ interface CachedHelmetGeos {
   shroud: THREE.BufferGeometry;
   crest: THREE.BufferGeometry | null;
   earGuard: THREE.BufferGeometry | null;
-  strap: THREE.BufferGeometry;
 }
 
 const HELMET_GEO_CACHE = new Map<string, CachedHelmetGeos>();
@@ -787,7 +787,6 @@ function getSharedHelmetGeos(tier: HelmetTier, squarenessBucket: number): Cached
       shroud: new THREE.BoxGeometry(0.088, 0.058, 0.022),
       crest: tier === 3 ? new THREE.BoxGeometry(0.068, 0.022, 0.34) : null,
       earGuard: tier === 3 ? new THREE.BoxGeometry(0.024, 0.068, 0.135) : null,
-      strap: new THREE.BoxGeometry(0.016, 0.115, 0.022),
     };
     HELMET_GEO_CACHE.set(key, entry);
   }
@@ -802,29 +801,32 @@ export interface HelmetMaterials {
 
 const SHARED_HELMET_MATS = new Map<HelmetTier, HelmetMaterials>();
 
-export function getSharedHelmetMaterials(tier: HelmetTier): HelmetMaterials {
+export function getSharedHelmetMaterials(
+  tier: HelmetTier,
+  _damageStage: ArmorDamageStage = 0,
+): HelmetMaterials {
   let entry = SHARED_HELMET_MATS.get(tier);
   if (!entry) {
     const spec = getArmorOption(getArmorIdFromTier(tier));
     entry = {
       shellMat: new THREE.MeshStandardMaterial({
-        color: tier === 1 ? '#4b5563' : tier === 2 ? '#1e3a5f' : '#18181b',
-        roughness: tier === 3 ? 0.34 : 0.42,
-        metalness: tier === 3 ? 0.74 : 0.62,
+        color: spec.metalHex,
+        roughness: tier === 3 ? 0.34 : 0.44,
+        metalness: tier === 3 ? 0.68 : 0.52,
       }),
       trimMat: new THREE.MeshStandardMaterial({
         color: spec.trimHex,
-        roughness: 0.28,
-        metalness: 0.80,
+        roughness: 0.30,
+        metalness: 0.78,
       }),
       visorMat: new THREE.MeshStandardMaterial({
         color: spec.glowHex,
         emissive: spec.glowHex,
-        emissiveIntensity: 0.48,
+        emissiveIntensity: 0.42,
         transparent: true,
-        opacity: 0.36,
-        roughness: 0.10,
-        metalness: 0.25,
+        opacity: 0.38,
+        roughness: 0.12,
+        metalness: 0.28,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
@@ -839,28 +841,29 @@ export interface BuiltHelmetResult {
   fit: HelmetFitSolution;
   shadowMeshes: THREE.Mesh[];
   detailMeshes: THREE.Object3D[];
+  impactMaterials: THREE.MeshStandardMaterial[];
 }
 
 /**
- * Builds and mounts a complete, head-fitted ballistic helmet assembly in headBone local space.
- * Preserves Tier 1 / Tier 2 / Tier 3 silhouettes & colorways while eliminating floating & clipping.
+ * Builds and mounts the head-fitted ballistic helmet assembly in headBone local space.
  */
 export function buildFittedHelmetAssembly(
   profile: HeadFitProfile,
   tier: HelmetTier,
   castShadow = true,
   microDetailVisible = true,
+  damageStage: ArmorDamageStage = 0,
 ): BuiltHelmetResult {
   const fit = solveHelmetFit(profile, tier);
   const geos = getSharedHelmetGeos(tier, fit.squarenessBucket);
-  const mats = getSharedHelmetMaterials(tier);
+  const mats = getSharedHelmetMaterials(tier, damageStage);
 
   const root = new THREE.Group();
-  root.name = `FittedHelmet_T${tier}`;
+  root.name = `FittedHelmet_T${tier}_D${damageStage}`;
   const shadowMeshes: THREE.Mesh[] = [];
   const detailMeshes: THREE.Object3D[] = [];
+  const impactMaterials: THREE.MeshStandardMaterial[] = [mats.shellMat, mats.trimMat];
 
-  // 1. Primary sculpted dome + contoured rim + side rails + shroud (anchored with fitted pos/scale/pitch)
   const shellPivot = new THREE.Group();
   shellPivot.name = 'HelmetShellPivot';
   shellPivot.position.copy(fit.position);
@@ -882,48 +885,37 @@ export function buildFittedHelmetAssembly(
   rimMesh.userData.isHelmetPart = true;
   shellPivot.add(rimMesh);
 
-  // Side ARC rails mounted flush along temple flanks
+  // Side rails
   const railLocalX = 0.238;
   const railLocalY = 0.032;
   const railLocalZ = -0.006;
   const railL = new THREE.Mesh(geos.rail, mats.trimMat);
   railL.name = 'HelmetRailL';
   railL.position.set(railLocalX, railLocalY, railLocalZ);
+  railL.visible = microDetailVisible;
   railL.userData.isHelmetPart = true;
 
   const railR = new THREE.Mesh(geos.rail, mats.trimMat);
   railR.name = 'HelmetRailR';
   railR.position.set(-railLocalX, railLocalY, railLocalZ);
+  railR.visible = microDetailVisible;
   railR.userData.isHelmetPart = true;
+  detailMeshes.push(railL, railR);
   shellPivot.add(railL, railR);
 
-  // Side retention strap accents framing lower jaw cleanly outside head corners
-  const strapL = new THREE.Mesh(geos.strap, mats.shellMat);
-  strapL.position.set(0.218, -0.055, 0.035);
-  strapL.rotation.z = 0.06;
-  strapL.visible = microDetailVisible;
-  strapL.userData.isHelmetPart = true;
-
-  const strapR = new THREE.Mesh(geos.strap, mats.shellMat);
-  strapR.position.set(-0.218, -0.055, 0.035);
-  strapR.rotation.z = -0.06;
-  strapR.visible = microDetailVisible;
-  strapR.userData.isHelmetPart = true;
-
-  detailMeshes.push(strapL, strapR);
-  shellPivot.add(strapL, strapR);
-
-  // Tier 2 & Tier 3 front NVG shroud mount on forehead
+  // Front shroud on forehead (Lv2 & Lv3)
   if (tier >= 2) {
     const shroud = new THREE.Mesh(geos.shroud, mats.trimMat);
     shroud.name = 'HelmetNVGShroud';
     shroud.position.set(0, 0.064, 0.239);
     shroud.rotation.x = -0.22;
+    shroud.visible = microDetailVisible;
     shroud.userData.isHelmetPart = true;
+    detailMeshes.push(shroud);
     shellPivot.add(shroud);
   }
 
-  // Tier 3 raised ballistic crown crest + armored ear deflector plates
+  // Tier 3 crown crest + side ear guards
   if (tier === 3 && geos.crest && geos.earGuard) {
     const crest = new THREE.Mesh(geos.crest, mats.trimMat);
     crest.name = 'HelmetCrownCrest';
@@ -941,8 +933,7 @@ export function buildFittedHelmetAssembly(
     shellPivot.add(crest, earL, earR);
   }
 
-  // Tier 2 & Tier 3 translucent tactical ballistic visor
-  // Placed directly in head-local coords using solved eye/glasses clearance so it never covers/clips eyes or glasses
+  // Tier 2 & Tier 3 translucent ballistic visor
   if (tier >= 2) {
     const visorH = Math.max(0.064, fit.visorTopY - fit.visorBottomY);
     const visorCenterY = (fit.visorTopY + fit.visorBottomY) * 0.5;
@@ -960,7 +951,6 @@ export function buildFittedHelmetAssembly(
     root.add(visorMesh);
 
     if (tier === 3) {
-      // Sleek gold brow trim strip above the visor
       const browBarGeo = getFittedVisorGeometry(
         fit.visorRadiusX + 0.002,
         fit.visorRadiusZ + 0.002,
@@ -980,5 +970,46 @@ export function buildFittedHelmetAssembly(
     fit,
     shadowMeshes,
     detailMeshes,
+    impactMaterials,
   };
+}
+
+/**
+ * Builds a standalone sculpted tactical helmet showcase mesh for Shop Previews & World Loot.
+ */
+export function buildStandaloneHelmetShowcaseMesh(tier: HelmetTier): THREE.Group {
+  const canonicalHead: HeadFitProfile = {
+    cranium: {
+      minX: -0.19,
+      maxX: 0.19,
+      minY: 0,
+      maxY: 0.36,
+      minZ: -0.19,
+      maxZ: 0.19,
+      width: 0.38,
+      height: 0.36,
+      depth: 0.38,
+      centerX: 0,
+      centerY: 0.18,
+      centerZ: 0,
+    },
+    studTopY: 0.36,
+    faceFrontZ: 0.19,
+    faceMinY: 0.02,
+    faceMaxY: 0.34,
+    eyeCenterY: 0.21,
+    eyeTopY: 0.24,
+    eyeBottomY: 0.18,
+    browTopY: 0.25,
+    squareness: 0.18,
+    glassesFrontZ: 0.19,
+    glassesMaxX: 0.15,
+    glassesTopY: 0.23,
+    hasGlasses: false,
+    envelopePoints: [],
+  };
+  const built = buildFittedHelmetAssembly(canonicalHead, tier, true, true, 0);
+  built.group.position.set(0, -0.22, 0);
+  built.group.scale.setScalar(1.35);
+  return built.group;
 }

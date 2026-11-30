@@ -849,7 +849,7 @@ export const INITIAL_LOOT_ITEMS: readonly LootItemDefinition[] = [
     name: 'Gloo Wall',
     category: 'utility',
     rarity: 'rare',
-    description: 'Deployable cryo-ice shield wall (500 HP) that blocks bullets.',
+    description: 'Deployable Energy Crystal Barrier (500 HP) that blocks bullets.',
     stackable: true,
     maxStack: 5,
     spawnWeight: 0,

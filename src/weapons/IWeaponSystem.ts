@@ -76,6 +76,8 @@ export type ImpactSurfaceType =
   | 'wood'
   | 'glass'
   | 'player'
+  | 'armor'
+  | 'helmet'
   | 'gloo'
   | 'dirt';
 

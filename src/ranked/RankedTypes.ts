@@ -293,7 +293,11 @@ export interface RemotePlayerSnapshot {
   maxShield: number;
   activeWeaponId: string | null;
   armorTier: 0 | 1 | 2 | 3;
+  armorDurability?: number;
+  armorMaxDurability?: number;
   helmetTier: 0 | 1 | 2 | 3;
+  helmetDurability?: number;
+  helmetMaxDurability?: number;
   backpackTier: 0 | 1 | 2 | 3;
   characterId: string;
   customization: RankedCustomizationPayload;
@@ -323,7 +327,11 @@ export interface RemotePlayerDeltaSnapshot {
   shield: number;
   activeWeaponId: string | null;
   armorTier: 0 | 1 | 2 | 3;
+  armorDurability?: number;
+  armorMaxDurability?: number;
   helmetTier: 0 | 1 | 2 | 3;
+  helmetDurability?: number;
+  helmetMaxDurability?: number;
   backpackTier: 0 | 1 | 2 | 3;
   kills: number;
   damageReductionPct: number;
@@ -1055,9 +1063,30 @@ export const RANKED_WEAPON_STATS: Record<string, RankedWeaponStatSpec> = {
   },
 };
 
+export interface RankedProtectiveSpec {
+  maxDurability: number;
+  reductionPct: number;
+}
+
+export const RANKED_ARMOR_SPECS: Record<0 | 1 | 2 | 3, RankedProtectiveSpec> = {
+  0: { maxDurability: 0, reductionPct: 0 },
+  1: { maxDurability: 45, reductionPct: 14 },
+  2: { maxDurability: 80, reductionPct: 24 },
+  3: { maxDurability: 120, reductionPct: 35 },
+};
+
+export const RANKED_HELMET_SPECS: Record<0 | 1 | 2 | 3, RankedProtectiveSpec> = {
+  0: { maxDurability: 0, reductionPct: 0 },
+  1: { maxDurability: 45, reductionPct: 12 },
+  2: { maxDurability: 75, reductionPct: 22 },
+  3: { maxDurability: 110, reductionPct: 32 },
+};
+
 export interface RankedConsumableEffect {
   heal: number;
   shield: number;
+  armorRepair?: number;
+  helmetRepair?: number;
 }
 
 export const RANKED_CONSUMABLE_EFFECTS: Record<string, RankedConsumableEffect> = {
@@ -1070,6 +1099,8 @@ export const RANKED_CONSUMABLE_EFFECTS: Record<string, RankedConsumableEffect> =
   spec_adrenaline: { heal: 35, shield: 35 },
   utility_energy_drink: { heal: 15, shield: 20 },
   util_energy_booster: { heal: 15, shield: 20 },
+  utility_repair_kit: { heal: 0, shield: 0, armorRepair: 50 },
+  utility_kevlar_plate: { heal: 0, shield: 0, armorRepair: 45, helmetRepair: 45 },
 };
 
 export interface ServerFlightPath {
@@ -1217,7 +1248,11 @@ export interface PlayerStateUploadPayload {
   isAiming?: boolean;
   activeWeaponId: string | null;
   armorTier: 0 | 1 | 2 | 3;
+  armorDurability?: number;
+  armorMaxDurability?: number;
   helmetTier: 0 | 1 | 2 | 3;
+  helmetDurability?: number;
+  helmetMaxDurability?: number;
   backpackTier: 0 | 1 | 2 | 3;
   damageReductionPct: number;
 }
